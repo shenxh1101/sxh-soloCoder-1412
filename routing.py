@@ -19,32 +19,46 @@ def estimate_service_time_minutes(weight):
     return 15 + max(0, (weight - 1000) / 500 * 5)
 
 
-def check_time_window_feasible(route_orders, current_time_minutes=480):
+def check_time_window_feasible(route_orders, current_time_minutes=480, depot_lat=31.2304, depot_lng=121.4737):
     """
-    检查路线时间窗口是否可行
+    检查路线时间窗口是否可行（含仓库到第一站的路程）
     current_time_minutes: 从8:00(480分钟)开始
     """
+    result = check_time_window_with_reason(route_orders, current_time_minutes, depot_lat, depot_lng)
+    return result['ok']
+
+
+def check_time_window_with_reason(route_orders, current_time_minutes=480, depot_lat=31.2304, depot_lng=121.4737):
+    """
+    检查路线时间窗口是否可行，并返回详细原因
+    """
     time = current_time_minutes
+    current_lat, current_lng = depot_lat, depot_lng
+    current_label = '仓库'
+
     for i, order in enumerate(route_orders):
-        if i == 0:
-            dist = 0
-        else:
-            prev_order = route_orders[i - 1]
-            dist = haversine_distance(
-                prev_order.delivery_lat, prev_order.delivery_lng,
-                order.pickup_lat, order.pickup_lng
-            )
+        dist = haversine_distance(current_lat, current_lng, order.pickup_lat, order.pickup_lng)
         travel_to_pickup = calculate_travel_time_minutes(dist)
-        time += travel_to_pickup
+        arrival_minutes = time + travel_to_pickup
 
         pickup_start = parse_time_to_minutes(order.pickup_window_start)
         pickup_end = parse_time_to_minutes(order.pickup_window_end)
 
-        if time < pickup_start:
-            time = pickup_start
+        if arrival_minutes > pickup_end:
+            arrival_str = f"{int(arrival_minutes//60):02d}:{int(arrival_minutes%60):02d}"
+            return {
+                'ok': False,
+                'order_no': order.order_no,
+                'reason': (f"订单 [{order.order_no}] 提货时间窗冲突：\n"
+                          f"从 {current_label} 行驶 {dist:.1f}km（约{travel_to_pickup:.0f}分钟）后，"
+                          f"预计到达提货地时间为 {arrival_str}，\n"
+                          f"已超过提货截止时间 {order.pickup_window_end}")
+            }
 
-        if time > pickup_end:
-            return False
+        if arrival_minutes < pickup_start:
+            time = pickup_start
+        else:
+            time = arrival_minutes
 
         pickup_service = estimate_service_time_minutes(order.weight)
         time += pickup_service
@@ -59,7 +73,10 @@ def check_time_window_feasible(route_orders, current_time_minutes=480):
         delivery_service = estimate_service_time_minutes(order.weight)
         time += delivery_service
 
-    return True
+        current_lat, current_lng = order.delivery_lat, order.delivery_lng
+        current_label = f"订单[{order.order_no}]送货地"
+
+    return {'ok': True}
 
 
 def nearest_neighbor_route(orders, depot_lat=31.2304, depot_lng=121.4737):

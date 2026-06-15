@@ -541,6 +541,8 @@
             e.currentTarget.classList.remove('drag-over');
             if (!draggedOrderId) return;
             try {
+                const truck = trucks.find(t => t.id === truckId);
+                const truckInfo = truck ? `「${truck.name}（${truck.plate_number}）」` : '目标卡车';
                 const res = await fetch(`/api/assignments/${draggedOrderId}/move`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -548,13 +550,17 @@
                 });
                 if (!res.ok) {
                     const err = await res.json();
-                    showToast(err.error || '转移失败', 'error');
+                    const errMsg = err.error || '转移失败（未知原因）';
+                    showToast('转移被拦截：违反约束条件', 'error');
+                    alert('❌ 无法将订单转移到 ' + truckInfo + '\n\n' + errMsg);
                     return;
                 }
-                showToast('订单转移成功', 'success');
+                showToast('✅ 订单转移成功，路线已重新校验', 'success');
                 await loadData();
             } catch (e) {
-                showToast('转移失败', 'error');
+                const msg = '转移失败：' + (e.message || e);
+                showToast(msg, 'error');
+                alert('❌ 转移操作异常\n\n' + msg);
             }
         }
 
@@ -648,12 +654,12 @@
 
         async function submitOrder() {
             const data = {
-                order_no: document.getElementById('orderNo').value || undefined,
+                order_no: document.getElementById('orderNo').value.trim() || undefined,
                 order_date: document.getElementById('orderDate').value,
-                pickup_location: document.getElementById('pickupLocation').value,
+                pickup_location: document.getElementById('pickupLocation').value.trim(),
                 pickup_lat: document.getElementById('pickupLat').value,
                 pickup_lng: document.getElementById('pickupLng').value,
-                delivery_location: document.getElementById('deliveryLocation').value,
+                delivery_location: document.getElementById('deliveryLocation').value.trim(),
                 delivery_lat: document.getElementById('deliveryLat').value,
                 delivery_lng: document.getElementById('deliveryLng').value,
                 weight: document.getElementById('weight').value,
@@ -662,21 +668,46 @@
                 pickup_window_end: document.getElementById('pickupEnd').value,
             };
 
-            const required = ['pickup_location', 'pickup_lat', 'pickup_lng', 'delivery_location', 'delivery_lat', 'delivery_lng', 'weight', 'volume'];
-            for (const f of required) if (!data[f]) { showToast('请填写所有必填项', 'error'); return; }
+            const frontend_required = [
+                ['pickup_location', '提货地址'], ['pickup_lat', '提货纬度'], ['pickup_lng', '提货经度'],
+                ['delivery_location', '送货地址'], ['delivery_lat', '送货纬度'], ['delivery_lng', '送货经度'],
+                ['weight', '重量'], ['volume', '体积'],
+                ['pickup_window_start', '提货开始时间'], ['pickup_window_end', '提货结束时间']
+            ];
+            const missing = frontend_required.filter(([k, _]) => !data[k] && data[k] !== 0);
+            if (missing.length) {
+                showToast('前端校验未通过：缺少字段 - ' + missing.map(([_, n]) => n).join('、'), 'error');
+                return;
+            }
 
             try {
                 const url = editingOrderId ? `/api/orders/${editingOrderId}` : '/api/orders';
                 const method = editingOrderId ? 'PUT' : 'POST';
-                await fetch(url, {
+                const res = await fetch(url, {
                     method,
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(data)
                 });
-                showToast(editingOrderId ? '已更新' : '已创建', 'success');
+                const result = await res.json();
+
+                if (!res.ok) {
+                    const errMsg = result.error || `保存失败 (HTTP ${res.status})`;
+                    showToast(errMsg, 'error');
+                    alert('❌ ' + (editingOrderId ? '订单更新失败' : '订单创建失败') + '\n\n' + errMsg);
+                    return;
+                }
+
+                showToast(editingOrderId ? '✅ 订单已更新' : '✅ 订单已创建', 'success');
                 closeOrderModal();
                 await loadData();
-            } catch (e) { showToast('保存失败', 'error'); }
+                if (document.getElementById('tab-orders').classList.contains('active')) {
+                    await loadAllOrders();
+                }
+            } catch (e) {
+                const msg = '网络或未知错误：' + (e.message || e);
+                showToast(msg, 'error');
+                alert('❌ 操作失败\n\n' + msg);
+            }
         }
 
         async function loadAllOrders() {
@@ -730,16 +761,53 @@
         async function importOrders(input) {
             const file = input.files[0];
             if (!file) return;
+
+            const ext = '.' + file.name.split('.').pop().toLowerCase();
+            if (ext !== '.xls' && ext !== '.xlsx') {
+                alert('❌ 文件格式错误\n\n请选择 .xls 或 .xlsx 格式的Excel文件，当前文件: ' + file.name);
+                input.value = '';
+                return;
+            }
+
             const form = new FormData();
             form.append('file', file);
             try {
+                showToast('正在导入文件 ' + file.name + '，请稍候...', 'info');
                 const res = await fetch('/api/orders/import', { method: 'POST', body: form });
                 const data = await res.json();
-                showToast(data.message, res.ok ? 'success' : 'error');
-                if (data.errors?.length) alert('导入错误详情:\n' + data.errors.join('\n'));
+
+                if (!res.ok) {
+                    const errMsg = data.error || '导入失败 (HTTP ' + res.status + ')';
+                    showToast('导入失败', 'error');
+                    alert('❌ Excel导入失败\n\n' + errMsg);
+                    input.value = '';
+                    return;
+                }
+
+                showToast(data.message, 'success');
+
+                if (data.orders && data.orders.length) {
+                    allOrders = data.orders;
+                }
+
+                if (data.errors && data.errors.length) {
+                    const limit = Math.min(data.errors.length, 30);
+                    const preview = data.errors.slice(0, limit).join('\n');
+                    const more = data.errors.length > limit ? `\n... 还有 ${data.errors.length - limit} 条错误未显示` : '';
+                    alert('⚠️ 导入完成，但存在以下问题（共' + data.errors.length + '条）：\n\n' + preview + more);
+                }
+
                 input.value = '';
                 await loadData();
-            } catch (e) { showToast('导入失败', 'error'); input.value = ''; }
+                if (document.getElementById('tab-orders').classList.contains('active')) {
+                    await loadAllOrders();
+                }
+            } catch (e) {
+                const msg = '导入失败：' + (e.message || e);
+                showToast(msg, 'error');
+                alert('❌ 导入过程中发生异常\n\n' + msg);
+                input.value = '';
+            }
         }
 
         function exportSchedule() {

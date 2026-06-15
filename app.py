@@ -5,9 +5,12 @@ from io import BytesIO
 
 from flask import Flask, render_template, request, jsonify, send_file, redirect, url_for
 from openpyxl import Workbook, load_workbook
+from sqlalchemy.exc import IntegrityError
 
 from models import db, init_db, Truck, Order, Assignment
-from routing import greedy_assign_orders, calculate_total_route_distance, get_route_waypoints, nearest_neighbor_route
+from routing import (greedy_assign_orders, calculate_total_route_distance,
+                     get_route_waypoints, nearest_neighbor_route,
+                     check_time_window_with_reason)
 
 app = Flask(__name__)
 app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///logistics.db'
@@ -111,44 +114,124 @@ def get_order(order_id):
 
 @app.route('/api/orders', methods=['POST'])
 def create_order():
-    data = request.json
-    order = Order(
-        order_no=data.get('order_no', generate_order_no()),
-        pickup_location=data['pickup_location'],
-        pickup_lat=float(data['pickup_lat']),
-        pickup_lng=float(data['pickup_lng']),
-        delivery_location=data['delivery_location'],
-        delivery_lat=float(data['delivery_lat']),
-        delivery_lng=float(data['delivery_lng']),
-        weight=float(data['weight']),
-        volume=float(data['volume']),
-        pickup_window_start=data['pickup_window_start'],
-        pickup_window_end=data['pickup_window_end'],
-        status='未分配',
-        order_date=datetime.strptime(data.get('order_date', date.today().isoformat()), '%Y-%m-%d').date(),
-    )
-    db.session.add(order)
-    db.session.commit()
+    data = request.json or {}
+    required = ['pickup_location', 'pickup_lat', 'pickup_lng',
+                'delivery_location', 'delivery_lat', 'delivery_lng',
+                'weight', 'volume', 'pickup_window_start', 'pickup_window_end']
+    missing = []
+    for f in required:
+        val = data.get(f)
+        if val is None or val == '' or val == []:
+            missing.append(f)
+        elif isinstance(val, str) and not val.strip():
+            missing.append(f)
+        elif f in ['weight', 'volume']:
+            try:
+                if float(val) <= 0:
+                    missing.append(f + '(必须>0)')
+            except (ValueError, TypeError):
+                pass
+    if missing:
+        field_names = {
+            'pickup_location': '提货地址', 'pickup_lat': '提货纬度', 'pickup_lng': '提货经度',
+            'delivery_location': '送货地址', 'delivery_lat': '送货纬度', 'delivery_lng': '送货经度',
+            'weight': '重量', 'volume': '体积',
+            'pickup_window_start': '提货开始时间', 'pickup_window_end': '提货结束时间'
+        }
+        return jsonify({'error': f"缺少必填字段: {', '.join(field_names[f] for f in missing)}"}), 400
+
+    numeric_fields = ['pickup_lat', 'pickup_lng', 'delivery_lat', 'delivery_lng', 'weight', 'volume']
+    for f in numeric_fields:
+        try:
+            float(data[f])
+        except (ValueError, TypeError):
+            return jsonify({'error': f"字段 {f} 必须是有效数字"}), 400
+
+    if float(data['weight']) <= 0:
+        return jsonify({'error': '重量必须大于0'}), 400
+    if float(data['volume']) <= 0:
+        return jsonify({'error': '体积必须大于0'}), 400
+
+    for f in ['pickup_window_start', 'pickup_window_end']:
+        try:
+            datetime.strptime(data[f], '%H:%M')
+        except ValueError:
+            return jsonify({'error': f"时间格式错误，应为 HH:MM 格式（如 08:00）"}), 400
+
+    try:
+        order = Order(
+            order_no=data.get('order_no') or generate_order_no(),
+            pickup_location=data['pickup_location'].strip(),
+            pickup_lat=float(data['pickup_lat']),
+            pickup_lng=float(data['pickup_lng']),
+            delivery_location=data['delivery_location'].strip(),
+            delivery_lat=float(data['delivery_lat']),
+            delivery_lng=float(data['delivery_lng']),
+            weight=float(data['weight']),
+            volume=float(data['volume']),
+            pickup_window_start=data['pickup_window_start'],
+            pickup_window_end=data['pickup_window_end'],
+            status='未分配',
+            order_date=datetime.strptime(data.get('order_date') or date.today().isoformat(), '%Y-%m-%d').date(),
+        )
+        db.session.add(order)
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({'error': f"订单号 [{data.get('order_no')}] 已存在，请更换订单号"}), 400
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': f'创建失败: {str(e)}'}), 500
+
     return jsonify(order_to_dict(order)), 201
 
 
 @app.route('/api/orders/<int:order_id>', methods=['PUT'])
 def update_order(order_id):
     order = Order.query.get_or_404(order_id)
-    data = request.json
+    data = request.json or {}
 
-    for field in ['pickup_location', 'delivery_location', 'pickup_window_start', 'pickup_window_end']:
-        if field in data:
-            setattr(order, field, data[field])
+    try:
+        if 'order_no' in data and data['order_no']:
+            if Order.query.filter(Order.order_no == data['order_no'].strip(), Order.id != order_id).first():
+                return jsonify({'error': f"订单号 [{data['order_no']}] 已被其他订单使用"}), 400
 
-    for field in ['pickup_lat', 'pickup_lng', 'delivery_lat', 'delivery_lng', 'weight', 'volume']:
-        if field in data:
-            setattr(order, field, float(data[field]))
+        for field in ['pickup_location', 'delivery_location', 'pickup_window_start', 'pickup_window_end', 'order_no']:
+            if field in data and data[field] is not None:
+                if field in ['pickup_location', 'delivery_location', 'order_no']:
+                    setattr(order, field, str(data[field]).strip())
+                else:
+                    setattr(order, field, data[field])
 
-    if 'order_date' in data:
-        order.order_date = datetime.strptime(data['order_date'], '%Y-%m-%d').date()
+        numeric_fields = ['pickup_lat', 'pickup_lng', 'delivery_lat', 'delivery_lng', 'weight', 'volume']
+        for field in numeric_fields:
+            if field in data and data[field] is not None and data[field] != '':
+                try:
+                    val = float(data[field])
+                    if field in ['weight', 'volume'] and val <= 0:
+                        return jsonify({'error': f'{field} 必须大于0'}), 400
+                    setattr(order, field, val)
+                except (ValueError, TypeError):
+                    return jsonify({'error': f"字段 {field} 必须是有效数字"}), 400
 
-    db.session.commit()
+        for f in ['pickup_window_start', 'pickup_window_end']:
+            if f in data and data[f]:
+                try:
+                    datetime.strptime(data[f], '%H:%M')
+                except ValueError:
+                    return jsonify({'error': f"时间格式错误，应为 HH:MM 格式"}), 400
+
+        if 'order_date' in data and data['order_date']:
+            order.order_date = datetime.strptime(data['order_date'], '%Y-%m-%d').date()
+
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({'error': f"订单号更新失败：可能已存在重复订单号"}), 400
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': f'更新失败: {str(e)}'}), 500
+
     return jsonify(order_to_dict(order))
 
 
@@ -219,49 +302,78 @@ def move_order(order_id):
     order = Order.query.get_or_404(order_id)
     old_assignment = order.assignment
 
+    if not target_truck_id:
+        if old_assignment:
+            db.session.delete(old_assignment)
+        order.status = '未分配'
+        db.session.commit()
+        trucks = Truck.query.all()
+        return jsonify({
+            'trucks': [truck_to_dict(t) for t in trucks],
+            'order': order_to_dict(order),
+        })
+
+    target_truck = Truck.query.get(target_truck_id)
+    if not target_truck:
+        return jsonify({'error': '卡车不存在'}), 404
+
+    target_assignments = Assignment.query.filter_by(truck_id=target_truck_id).order_by(Assignment.sequence).all()
+    target_orders = [a.order for a in target_assignments]
+
+    if old_assignment and old_assignment.truck_id == target_truck_id:
+        new_target_orders = target_orders
+    else:
+        new_target_orders = target_orders + [order]
+
+    total_weight = sum(o.weight for o in new_target_orders)
+    total_volume = sum(o.volume for o in new_target_orders)
+    if total_weight > target_truck.max_weight:
+        overload = total_weight - target_truck.max_weight
+        return jsonify({
+            'error': f"超出卡车载重限制！\n"
+                     f"当前总载重: {total_weight/1000:.2f}t / 上限: {target_truck.max_weight/1000:.2f}t\n"
+                     f"超出: {overload/1000:.2f}t ({overload/target_truck.max_weight*100:.1f}%)"
+        }), 400
+    if total_volume > target_truck.max_volume:
+        overvol = total_volume - target_truck.max_volume
+        return jsonify({
+            'error': f"超出卡车容积限制！\n"
+                     f"当前总容积: {total_volume:.2f}m³ / 上限: {target_truck.max_volume:.2f}m³\n"
+                     f"超出: {overvol:.2f}m³ ({overvol/target_truck.max_volume*100:.1f}%)"
+        }), 400
+
+    if new_sequence is not None and len(new_target_orders) > 1:
+        seq = min(max(new_sequence, 1), len(new_target_orders))
+        if old_assignment and old_assignment.truck_id == target_truck_id:
+            others = [o for o in new_target_orders if o.id != order.id]
+            route_candidate = others[:seq - 1] + [order] + others[seq - 1:]
+        else:
+            route_candidate = new_target_orders[:seq - 1] + [order] + new_target_orders[seq - 1:-1] if len(new_target_orders) > seq else new_target_orders
+    else:
+        route_candidate = new_target_orders
+
+    optimized = nearest_neighbor_route(route_candidate, DEPOT_LAT, DEPOT_LNG)
+
+    time_check = check_time_window_with_reason(optimized, 480, DEPOT_LAT, DEPOT_LNG)
+    if not time_check['ok']:
+        return jsonify({
+            'error': f"转移失败：调整后的路线存在时间窗冲突\n\n{time_check['reason']}"
+        }), 400
+
     if old_assignment:
-        old_truck_id = old_assignment.truck_id
         db.session.delete(old_assignment)
 
-    if target_truck_id:
-        target_truck = Truck.query.get(target_truck_id)
-        if not target_truck:
-            return jsonify({'error': '卡车不存在'}), 404
+    Assignment.query.filter_by(truck_id=target_truck_id).delete()
+    for s, o in enumerate(optimized, 1):
+        a = Assignment(
+            truck_id=target_truck_id,
+            order_id=o.id,
+            sequence=s,
+            total_distance=calculate_total_route_distance(optimized, DEPOT_LAT, DEPOT_LNG),
+        )
+        db.session.add(a)
 
-        target_assignments = Assignment.query.filter_by(truck_id=target_truck_id).order_by(Assignment.sequence).all()
-        target_orders = [a.order for a in target_assignments]
-        target_orders.append(order)
-
-        total_weight = sum(o.weight for o in target_orders)
-        total_volume = sum(o.volume for o in target_orders)
-        if total_weight > target_truck.max_weight or total_volume > target_truck.max_volume:
-            db.session.rollback()
-            return jsonify({'error': '超出卡车载重或容积限制'}), 400
-
-        if new_sequence is not None:
-            seq = min(max(new_sequence, 1), len(target_assignments) + 1)
-            target_orders_for_route = [o for o in target_orders if o.id != order.id]
-            target_orders_for_route.insert(seq - 1, order)
-        else:
-            seq = len(target_assignments) + 1
-            target_orders_for_route = target_orders
-
-        optimized = nearest_neighbor_route(target_orders_for_route, DEPOT_LAT, DEPOT_LNG)
-
-        Assignment.query.filter_by(truck_id=target_truck_id).delete()
-        for s, o in enumerate(optimized, 1):
-            a = Assignment(
-                truck_id=target_truck_id,
-                order_id=o.id,
-                sequence=s,
-                total_distance=calculate_total_route_distance(optimized, DEPOT_LAT, DEPOT_LNG),
-            )
-            db.session.add(a)
-
-        order.status = '已分配'
-    else:
-        order.status = '未分配'
-
+    order.status = '已分配'
     db.session.commit()
 
     trucks = Truck.query.all()
@@ -352,62 +464,162 @@ def daily_report():
 @app.route('/api/orders/import', methods=['POST'])
 def import_orders():
     if 'file' not in request.files:
-        return jsonify({'error': '未找到文件'}), 400
+        return jsonify({'error': '未找到文件，请先选择要导入的Excel文件'}), 400
 
     file = request.files['file']
     if not file.filename:
         return jsonify({'error': '未选择文件'}), 400
 
-    try:
-        wb = load_workbook(file)
-        ws = wb.active
-    except Exception as e:
-        return jsonify({'error': f'文件读取失败: {str(e)}'}), 400
+    filename = file.filename.lower()
+    ext = os.path.splitext(filename)[1]
 
-    headers = [cell.value for cell in ws[1]]
+    if ext not in ('.xls', '.xlsx'):
+        return jsonify({'error': f'不支持的文件格式 [{ext}]，请选择 .xls 或 .xlsx 格式的Excel文件'}), 400
+
+    headers = None
+    rows_data = []
+
+    try:
+        if ext == '.xlsx':
+            try:
+                wb = load_workbook(file, data_only=True)
+                ws = wb.active
+                for r_idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
+                    if r_idx == 1:
+                        headers = [str(c).strip() if c is not None else '' for c in row]
+                    else:
+                        if all(c is None or str(c).strip() == '' for c in row):
+                            continue
+                        rows_data.append(list(row))
+            except ImportError:
+                return jsonify({'error': '缺少 openpyxl 库，请安装后重试（pip install openpyxl）'}), 500
+            except Exception as e:
+                return jsonify({'error': f'.xlsx 文件读取失败: {str(e)}\n请确认文件未损坏且为有效Excel格式'}), 400
+
+        elif ext == '.xls':
+            try:
+                import xlrd
+            except ImportError:
+                return jsonify({'error': '缺少 xlrd 库，请安装 xlrd==1.2.0 后重试（pip install xlrd==1.2.0）'}), 500
+
+            try:
+                file.seek(0)
+                wb = xlrd.open_workbook(file_contents=file.read())
+                ws = wb.sheet_by_index(0)
+                for r_idx in range(ws.nrows):
+                    row = ws.row_values(r_idx)
+                    if r_idx == 0:
+                        headers = [str(c).strip() if c is not None else '' for c in row]
+                    else:
+                        if all(c is None or (isinstance(c, str) and c.strip() == '') or (not isinstance(c, str) and c == 0) for c in row):
+                            continue
+                        processed_row = []
+                        for c in row:
+                            if isinstance(c, float) and c.is_integer():
+                                processed_row.append(int(c))
+                            else:
+                                processed_row.append(c)
+                        rows_data.append(processed_row)
+            except Exception as e:
+                return jsonify({'error': f'.xls 文件读取失败: {str(e)}\n请确认文件未损坏，或另存为 .xlsx 格式后重试'}), 400
+
+    except Exception as e:
+        return jsonify({'error': f'文件解析失败: {str(e)}'}), 400
+
+    if not headers:
+        return jsonify({'error': '文件为空，找不到表头行'}), 400
+
     required = ['订单号', '提货地址', '提货纬度', '提货经度',
                 '送货地址', '送货纬度', '送货经度', '重量(kg)', '体积(m³)', '提货开始', '提货结束']
 
-    for r in required:
-        if r not in headers:
-            return jsonify({'error': f'缺少必填列: {r}'}), 400
+    missing_cols = [r for r in required if r not in headers]
+    if missing_cols:
+        return jsonify({
+            'error': f'缺少必填列: {", ".join(missing_cols)}\n\n'
+                     f'当前文件表头为: {", ".join([h for h in headers if h])}\n'
+                     f'请确保Excel文件包含以下列: {", ".join(required)}'
+        }), 400
 
     header_map = {h: i for i, h in enumerate(headers)}
     imported = 0
+    skipped = 0
     errors = []
 
-    for row_idx, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
+    for row_idx, row in enumerate(rows_data, start=2):
         try:
-            order_no = row[header_map['订单号']] or generate_order_no()
+            def get_val(key, required=True):
+                idx = header_map[key]
+                if idx >= len(row):
+                    val = None
+                else:
+                    val = row[idx]
+                if val is None or (isinstance(val, str) and val.strip() == ''):
+                    if required:
+                        raise ValueError(f'列 [{key}] 为空')
+                    return None
+                return val
 
-            if Order.query.filter_by(order_no=str(order_no)).first():
-                errors.append(f'行 {row_idx}: 订单号 {order_no} 已存在，跳过')
+            order_no_val = get_val('订单号', required=False)
+            order_no = str(order_no_val).strip() if order_no_val else generate_order_no()
+
+            if Order.query.filter_by(order_no=order_no).first():
+                errors.append(f'行 {row_idx}: 订单号 [{order_no}] 已存在，跳过')
+                skipped += 1
                 continue
 
+            def parse_time(val):
+                if isinstance(val, (int, float)):
+                    total_min = int(round(val * 24 * 60))
+                    h = total_min // 60
+                    m = total_min % 60
+                    return f'{min(h, 23):02d}:{m:02d}'
+                s = str(val).strip()
+                if ':' in s:
+                    parts = s.split(':')
+                    return f'{int(parts[0]):02d}:{int(parts[1]):02d}'
+                return s
+
             order = Order(
-                order_no=str(order_no),
-                pickup_location=str(row[header_map['提货地址']]),
-                pickup_lat=float(row[header_map['提货纬度']]),
-                pickup_lng=float(row[header_map['提货经度']]),
-                delivery_location=str(row[header_map['送货地址']]),
-                delivery_lat=float(row[header_map['送货纬度']]),
-                delivery_lng=float(row[header_map['送货经度']]),
-                weight=float(row[header_map['重量(kg)']]),
-                volume=float(row[header_map['体积(m³)']]),
-                pickup_window_start=str(row[header_map['提货开始']]),
-                pickup_window_end=str(row[header_map['提货结束']]),
+                order_no=order_no,
+                pickup_location=str(get_val('提货地址')).strip(),
+                pickup_lat=float(get_val('提货纬度')),
+                pickup_lng=float(get_val('提货经度')),
+                delivery_location=str(get_val('送货地址')).strip(),
+                delivery_lat=float(get_val('送货纬度')),
+                delivery_lng=float(get_val('送货经度')),
+                weight=float(get_val('重量(kg)')),
+                volume=float(get_val('体积(m³)')),
+                pickup_window_start=parse_time(get_val('提货开始')),
+                pickup_window_end=parse_time(get_val('提货结束')),
                 status='未分配',
             )
             db.session.add(order)
             imported += 1
+        except ValueError as e:
+            errors.append(f'行 {row_idx}: 字段格式错误 - {str(e)}')
         except Exception as e:
             errors.append(f'行 {row_idx}: {str(e)}')
 
-    db.session.commit()
+    try:
+        db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': f'数据库写入失败: {str(e)}'}), 500
+
+    message_parts = [f'成功导入 {imported} 条订单']
+    if skipped:
+        message_parts.append(f'{skipped} 条因重复订单号跳过')
+    if errors:
+        message_parts.append(f'{len(errors)} 条失败')
+
+    all_orders = Order.query.order_by(Order.created_at.desc()).all()
+
     return jsonify({
         'imported': imported,
+        'skipped': skipped,
         'errors': errors,
-        'message': f'成功导入 {imported} 条订单' + (f'，{len(errors)} 条失败' if errors else ''),
+        'message': '，'.join(message_parts),
+        'orders': [order_to_dict(o) for o in all_orders],
     })
 
 
