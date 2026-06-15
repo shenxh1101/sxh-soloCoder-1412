@@ -202,14 +202,26 @@ def build_route_timeline(route_orders, current_time_minutes=480, depot_lat=31.23
     pickup_count = sum(1 for n in timeline if n['type'] == 'pickup')
     on_time_rate = round(on_time_count / pickup_count * 100, 1) if pickup_count > 0 else 100.0
 
+    total_distance_km = round(calculate_total_route_distance(route_orders, depot_lat, depot_lng), 2)
+    end_min = parse_time_to_minutes(timeline[-1]['end_time']) if timeline else current_time_minutes
+    total_duration_minutes = int(end_min - current_time_minutes)
+    total_duration_hours = round(total_duration_minutes / 60, 1)
+
     risky_orders = [
         {
+            'type': n['type'],
             'order_no': n['order_no'],
             'order_idx': n['order_idx'],
             'location': n['location'],
             'arrival_time': n['arrival_time'],
+            'start_time': n['start_time'],
+            'end_time': n['end_time'],
+            'window_start': n.get('window_start', ''),
             'window_end': n.get('window_end', ''),
             'slack_minutes': n['slack_minutes'],
+            'is_risky': n['is_risky'],
+            'weight': n.get('weight'),
+            'volume': n.get('volume'),
         }
         for n in timeline if n['type'] == 'pickup' and n['is_risky']
     ]
@@ -220,6 +232,9 @@ def build_route_timeline(route_orders, current_time_minutes=480, depot_lat=31.23
         'risky_orders': risky_orders,
         'start_time': timeline[0]['start_time'],
         'end_time': timeline[-1]['end_time'],
+        'total_distance_km': total_distance_km,
+        'total_duration_minutes': total_duration_minutes,
+        'total_duration_hours': total_duration_hours,
     }
 
 
@@ -399,8 +414,12 @@ def greedy_assign_orders(trucks, orders, locked_truck_ids=None, locked_order_ids
     result = {}
     for truck in trucks:
         truck_orders = assignments[truck.id]
-        optimized_route = nearest_neighbor_route(truck_orders, depot_lat, depot_lng)
-        result[truck.id] = optimized_route
+        has_fixed_orders = bool(existing_assignments.get(truck.id))
+        if truck.id in locked_truck_ids or has_fixed_orders:
+            result[truck.id] = list(truck_orders)
+        else:
+            optimized_route = nearest_neighbor_route(truck_orders, depot_lat, depot_lng)
+            result[truck.id] = optimized_route
 
     return result, unassigned, unassigned_reasons
 
@@ -419,28 +438,48 @@ def get_route_waypoints(orders, depot_lat=31.2304, depot_lng=121.4737, timeline_
 
     waypoints = []
     t_list = timeline_info.get('timeline', []) if timeline_info else []
-    depot_t = t_list[0] if t_list else {}
+    depot_out = t_list[0] if t_list else {}
     waypoints.append((depot_lat, depot_lng,
-                      f'🏭 仓库 (出发 {depot_t.get("start_time", "08:00")})'))
+                      f'🏭 仓库 · 出发\n'
+                      f'出发时间: {depot_out.get("start_time", "08:00")}\n'
+                      f'总里程: ~{timeline_info.get("total_distance_km", "--")} km\n'
+                      f'订单数: {len(orders)} 单'))
 
     for idx, order in enumerate(orders):
         p_node = timeline_nodes.get(f'pickup_{idx+1}', {})
         d_node = timeline_nodes.get(f'delivery_{idx+1}', {})
 
-        risk_flag = ' ⚠️卡点' if p_node.get('is_risky') else ''
-        slack = f" (余{p_node.get('slack_minutes', '?')}分)" if p_node.get('slack_minutes') is not None and p_node.get('slack_minutes') < 30 else ''
+        risk_flag = ' ⚠️卡点风险' if p_node.get('is_risky') else ''
+        slack_min = p_node.get('slack_minutes')
+        slack_text = ''
+        if slack_min is not None:
+            if slack_min >= 0:
+                slack_text = f'余裕 {slack_min} 分钟'
+            else:
+                slack_text = f'超时 {-slack_min} 分钟'
 
-        pickup_desc = (f"{idx+1}.📤 提: {order.pickup_location}\n"
-                      f"到达 {p_node.get('arrival_time', '--:--')} / 截止 {order.pickup_window_end}{risk_flag}{slack}\n"
-                      f"货重 {order.weight}kg / {order.volume}m³ [{order.order_no}]")
+        pickup_desc = (f'📤 第{idx+1}站 · 提货 [{order.order_no}]\n'
+                      f'📍 {order.pickup_location}\n'
+                      f'到达时间: {p_node.get("arrival_time", "--:--")}\n'
+                      f'开始装卸: {p_node.get("start_time", "--:--")}\n'
+                      f'离开时间: {p_node.get("end_time", "--:--")}\n'
+                      f'时间窗: {order.pickup_window_start} ~ {order.pickup_window_end}\n'
+                      f'{slack_text}{risk_flag}\n'
+                      f'货重: {order.weight}kg / {order.volume}m³')
 
-        delivery_desc = (f"{idx+1}.📥 送: {order.delivery_location}\n"
-                        f"到达 {d_node.get('arrival_time', '--:--')} [{order.order_no}]")
+        delivery_desc = (f'📥 第{idx+1}站 · 送货 [{order.order_no}]\n'
+                        f'� {order.delivery_location}\n'
+                        f'到达时间: {d_node.get("arrival_time", "--:--")}\n'
+                        f'开始卸货: {d_node.get("start_time", "--:--")}\n'
+                        f'离开时间: {d_node.get("end_time", "--:--")}\n'
+                        f'货重: {order.weight}kg / {order.volume}m³')
 
         waypoints.append((order.pickup_lat, order.pickup_lng, pickup_desc))
         waypoints.append((order.delivery_lat, order.delivery_lng, delivery_desc))
 
     ret_node = t_list[-1] if t_list else {}
     waypoints.append((depot_lat, depot_lng,
-                      f'🏭 仓库 (返回到达 {ret_node.get("end_time", "--:--")})'))
+                      f'🏭 仓库 · 返回\n'
+                      f'回到仓库: {ret_node.get("arrival_time", "--:--")}\n'
+                      f'总计用时: ~{timeline_info.get("total_duration_hours", "--")} 小时'))
     return waypoints

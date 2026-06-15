@@ -63,7 +63,8 @@ def truck_to_dict(truck):
 
     timeline_info = build_route_timeline(orders, 480, DEPOT_LAT, DEPOT_LNG) if orders else {
         'timeline': [], 'on_time_rate': 100.0, 'risky_orders': [],
-        'start_time': '--:--', 'end_time': '--:--'
+        'start_time': '--:--', 'end_time': '--:--',
+        'total_distance_km': 0, 'total_duration_minutes': 0, 'total_duration_hours': 0
     }
     waypoints = get_route_waypoints(orders, DEPOT_LAT, DEPOT_LNG, timeline_info)
 
@@ -86,6 +87,9 @@ def truck_to_dict(truck):
         'risky_orders': timeline_info.get('risky_orders', []),
         'timeline': timeline_info.get('timeline', []),
         'time_range': f"{timeline_info.get('start_time', '--:--')} ~ {timeline_info.get('end_time', '--:--')}",
+        'total_distance_km': timeline_info.get('total_distance_km', 0),
+        'total_duration_hours': timeline_info.get('total_duration_hours', 0),
+        'total_duration_minutes': timeline_info.get('total_duration_minutes', 0),
         'waypoints': waypoints,
         'orders': [order_to_dict(o) for o in orders],
     }
@@ -269,30 +273,34 @@ def run_assignment():
     trucks = Truck.query.all()
     all_orders = Order.query.all()
 
-    locked_trucks = [t for t in trucks if t.locked]
-    locked_truck_ids = {t.id for t in locked_trucks}
+    locked_truck_ids = {t.id for t in trucks if t.locked}
     locked_order_ids = {o.id for o in all_orders if o.locked}
 
     existing_assignments = {}
-    locked_assigned_order_ids = set()
+    fixed_order_ids = set()
 
     for truck in trucks:
+        assigns = Assignment.query.filter_by(truck_id=truck.id).order_by(Assignment.sequence).all()
+        orders_on_truck = [a.order for a in assigns]
+
         if truck.locked:
-            assigns = Assignment.query.filter_by(truck_id=truck.id).order_by(Assignment.sequence).all()
-            existing_assignments[truck.id] = [a.order for a in assigns]
-            locked_assigned_order_ids.update(a.order_id for a in assigns)
+            existing_assignments[truck.id] = orders_on_truck
+            fixed_order_ids.update(o.id for o in orders_on_truck)
+        else:
+            fixed_on_truck = [o for o in orders_on_truck if o.locked]
+            if fixed_on_truck:
+                existing_assignments[truck.id] = fixed_on_truck
+                fixed_order_ids.update(o.id for o in fixed_on_truck)
 
     for order in all_orders:
-        if order.id not in locked_assigned_order_ids and order.id not in locked_order_ids:
+        if order.id not in fixed_order_ids:
             if order.assignment:
                 db.session.delete(order.assignment)
             order.status = '未分配'
             order.unassigned_reason = None
-        elif order.locked and not order.assignment:
-            order.status = '未分配'
 
     unassigned_orders = [o for o in all_orders
-                         if o.id not in locked_assigned_order_ids
+                         if o.id not in fixed_order_ids
                          and o.id not in locked_order_ids]
 
     assignments, still_unassigned, unassigned_reasons = greedy_assign_orders(
@@ -319,6 +327,10 @@ def run_assignment():
                 db.session.add(assignment)
                 order.status = '已分配'
                 order.unassigned_reason = None
+        else:
+            for order in orders:
+                order.status = '已分配'
+                order.unassigned_reason = None
 
     for order in still_unassigned:
         order.status = '未分配'
@@ -329,13 +341,17 @@ def run_assignment():
             reason_text += '\n' + '; '.join(details)
         order.unassigned_reason = reason_text
 
+    for order in all_orders:
+        if order.locked and order.id in locked_order_ids and not order.assignment:
+            order.status = '未分配'
+
     db.session.commit()
 
     result = {
         'trucks': [truck_to_dict(t) for t in trucks],
         'unassigned_orders': [order_to_dict(o) for o in still_unassigned],
         'total_unassigned': len(still_unassigned),
-        'locked_trucks_count': len(locked_trucks),
+        'locked_trucks_count': len(locked_truck_ids),
         'locked_orders_count': len(locked_order_ids),
     }
     return jsonify(result)
@@ -807,18 +823,32 @@ def parse_import_preview():
 
 @app.route('/api/orders/import/confirm', methods=['POST'])
 def confirm_import():
-    preview_rows = session.pop('import_preview', None)
+    preview_rows = session.get('import_preview')
     if not preview_rows:
         return jsonify({'error': '预览会话已过期，请重新选择文件'}), 400
+
+    data = request.json or {}
+    selected_indices = data.get('selected_indices')
+    if selected_indices is not None:
+        if not isinstance(selected_indices, list):
+            return jsonify({'error': 'selected_indices 必须是数组'}), 400
+        rows_to_import = []
+        for idx in selected_indices:
+            if 0 <= idx < len(preview_rows):
+                rows_to_import.append(preview_rows[idx])
+    else:
+        rows_to_import = list(preview_rows)
+
+    session.pop('import_preview', None)
 
     imported = 0
     errors = []
     try:
-        for r in preview_rows:
+        for r in rows_to_import:
             try:
                 existing = Order.query.filter_by(order_no=r['order_no']).first()
                 if existing:
-                    errors.append(f"订单号 {r['order_no']} 已存在，跳过")
+                    errors.append(f"行 {r.get('row_idx')}: 订单号 [{r['order_no']}] 已存在，跳过")
                     continue
                 order = Order(
                     order_no=r['order_no'],
