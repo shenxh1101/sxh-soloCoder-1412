@@ -13,6 +13,7 @@ class Truck(db.Model):
     max_weight = db.Column(db.Float, nullable=False)
     max_volume = db.Column(db.Float, nullable=False)
     fuel_consumption = db.Column(db.Float, default=25.0)
+    locked = db.Column(db.Boolean, default=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     assignments = db.relationship('Assignment', backref='truck', lazy=True)
@@ -39,6 +40,8 @@ class Order(db.Model):
     pickup_window_end = db.Column(db.String(10), nullable=False)
 
     status = db.Column(db.String(20), default='未分配')
+    locked = db.Column(db.Boolean, default=False)
+    unassigned_reason = db.Column(db.String(500), nullable=True)
 
     order_date = db.Column(db.Date, default=datetime.utcnow().date)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)

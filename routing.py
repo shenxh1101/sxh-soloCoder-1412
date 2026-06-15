@@ -7,8 +7,18 @@ def haversine_distance(lat1, lng1, lat2, lng2):
 
 
 def parse_time_to_minutes(time_str):
-    h, m = map(int, time_str.split(':'))
-    return h * 60 + m
+    try:
+        if isinstance(time_str, str) and ':' in time_str:
+            parts = time_str.split(':')
+            return int(parts[0]) * 60 + int(parts[1])
+    except Exception:
+        pass
+    return 480
+
+
+def minutes_to_hhmm(minutes):
+    minutes = int(max(0, min(minutes, 24 * 60 - 1)))
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
 def calculate_travel_time_minutes(distance_km, avg_speed_kmh=50):
@@ -20,18 +30,11 @@ def estimate_service_time_minutes(weight):
 
 
 def check_time_window_feasible(route_orders, current_time_minutes=480, depot_lat=31.2304, depot_lng=121.4737):
-    """
-    检查路线时间窗口是否可行（含仓库到第一站的路程）
-    current_time_minutes: 从8:00(480分钟)开始
-    """
     result = check_time_window_with_reason(route_orders, current_time_minutes, depot_lat, depot_lng)
     return result['ok']
 
 
 def check_time_window_with_reason(route_orders, current_time_minutes=480, depot_lat=31.2304, depot_lng=121.4737):
-    """
-    检查路线时间窗口是否可行，并返回详细原因
-    """
     time = current_time_minutes
     current_lat, current_lng = depot_lat, depot_lng
     current_label = '仓库'
@@ -45,14 +48,16 @@ def check_time_window_with_reason(route_orders, current_time_minutes=480, depot_
         pickup_end = parse_time_to_minutes(order.pickup_window_end)
 
         if arrival_minutes > pickup_end:
-            arrival_str = f"{int(arrival_minutes//60):02d}:{int(arrival_minutes%60):02d}"
+            arrival_str = minutes_to_hhmm(arrival_minutes)
             return {
                 'ok': False,
-                'order_no': order.order_no,
-                'reason': (f"订单 [{order.order_no}] 提货时间窗冲突：\n"
+                'order_no': getattr(order, 'order_no', f'订单{i+1}'),
+                'reason': (f"订单 [{getattr(order, 'order_no', i+1)}] 提货时间窗冲突：\n"
                           f"从 {current_label} 行驶 {dist:.1f}km（约{travel_to_pickup:.0f}分钟）后，"
                           f"预计到达提货地时间为 {arrival_str}，\n"
-                          f"已超过提货截止时间 {order.pickup_window_end}")
+                          f"已超过提货截止时间 {order.pickup_window_end}"),
+                'arrival_minutes': arrival_minutes,
+                'pickup_end_minutes': pickup_end,
             }
 
         if arrival_minutes < pickup_start:
@@ -74,15 +79,151 @@ def check_time_window_with_reason(route_orders, current_time_minutes=480, depot_
         time += delivery_service
 
         current_lat, current_lng = order.delivery_lat, order.delivery_lng
-        current_label = f"订单[{order.order_no}]送货地"
+        current_label = f"订单[{getattr(order, 'order_no', i+1)}]送货地"
 
     return {'ok': True}
 
 
+def build_route_timeline(route_orders, current_time_minutes=480, depot_lat=31.2304, depot_lng=121.4737):
+    """
+    构建完整路线时间轴，返回每个节点的详细信息
+    每个节点包含: type(depot/pickup/delivery), location, arrival_time,
+                start_time, end_time, slack_minutes, is_risky, order_no, distance_km
+    """
+    timeline = []
+    time = current_time_minutes
+    current_lat, current_lng = depot_lat, depot_lng
+
+    timeline.append({
+        'type': 'depot',
+        'label': '仓库出发',
+        'location': '车队仓库（上海）',
+        'lat': depot_lat,
+        'lng': depot_lng,
+        'arrival_time': minutes_to_hhmm(time),
+        'start_time': minutes_to_hhmm(time),
+        'end_time': minutes_to_hhmm(time),
+        'slack_minutes': 0,
+        'is_risky': False,
+        'distance_km': 0,
+        'order_no': None,
+        'order_idx': None,
+    })
+
+    for idx, order in enumerate(route_orders):
+        pickup_dist = haversine_distance(current_lat, current_lng, order.pickup_lat, order.pickup_lng)
+        travel_to_pickup = calculate_travel_time_minutes(pickup_dist)
+        arrival_pickup = time + travel_to_pickup
+
+        pickup_start = parse_time_to_minutes(order.pickup_window_start)
+        pickup_end = parse_time_to_minutes(order.pickup_window_end)
+        pickup_service = estimate_service_time_minutes(order.weight)
+
+        if arrival_pickup < pickup_start:
+            actual_pickup_start = pickup_start
+            slack = pickup_start - arrival_pickup
+        else:
+            actual_pickup_start = arrival_pickup
+            slack = pickup_end - arrival_pickup
+
+        is_risky = slack < 15
+
+        pickup_finish = actual_pickup_start + pickup_service
+
+        timeline.append({
+            'type': 'pickup',
+            'label': f'{idx+1}. 提货',
+            'location': order.pickup_location,
+            'lat': order.pickup_lat,
+            'lng': order.pickup_lng,
+            'arrival_time': minutes_to_hhmm(arrival_pickup),
+            'start_time': minutes_to_hhmm(actual_pickup_start),
+            'end_time': minutes_to_hhmm(pickup_finish),
+            'window_start': order.pickup_window_start,
+            'window_end': order.pickup_window_end,
+            'slack_minutes': int(slack),
+            'is_risky': is_risky,
+            'distance_km': round(pickup_dist, 1),
+            'order_no': order.order_no,
+            'order_idx': idx + 1,
+            'weight': order.weight,
+            'volume': order.volume,
+        })
+
+        delivery_dist = haversine_distance(order.pickup_lat, order.pickup_lng,
+                                           order.delivery_lat, order.delivery_lng)
+        delivery_travel = calculate_travel_time_minutes(delivery_dist)
+        arrival_delivery = pickup_finish + delivery_travel
+        delivery_service = estimate_service_time_minutes(order.weight)
+        delivery_finish = arrival_delivery + delivery_service
+
+        timeline.append({
+            'type': 'delivery',
+            'label': f'{idx+1}. 送货',
+            'location': order.delivery_location,
+            'lat': order.delivery_lat,
+            'lng': order.delivery_lng,
+            'arrival_time': minutes_to_hhmm(arrival_delivery),
+            'start_time': minutes_to_hhmm(arrival_delivery),
+            'end_time': minutes_to_hhmm(delivery_finish),
+            'slack_minutes': None,
+            'is_risky': False,
+            'distance_km': round(delivery_dist, 1),
+            'order_no': order.order_no,
+            'order_idx': idx + 1,
+            'weight': order.weight,
+            'volume': order.volume,
+        })
+
+        current_lat, current_lng = order.delivery_lat, order.delivery_lng
+        time = delivery_finish
+
+    return_dist = haversine_distance(current_lat, current_lng, depot_lat, depot_lng)
+    return_travel = calculate_travel_time_minutes(return_dist)
+    arrival_back = time + return_travel
+
+    timeline.append({
+        'type': 'depot_return',
+        'label': '返回仓库',
+        'location': '车队仓库（上海）',
+        'lat': depot_lat,
+        'lng': depot_lng,
+        'arrival_time': minutes_to_hhmm(arrival_back),
+        'start_time': minutes_to_hhmm(time),
+        'end_time': minutes_to_hhmm(arrival_back),
+        'slack_minutes': 0,
+        'is_risky': False,
+        'distance_km': round(return_dist, 1),
+        'order_no': None,
+        'order_idx': None,
+    })
+
+    on_time_count = sum(1 for n in timeline if n['type'] == 'pickup' and not n['is_risky'])
+    pickup_count = sum(1 for n in timeline if n['type'] == 'pickup')
+    on_time_rate = round(on_time_count / pickup_count * 100, 1) if pickup_count > 0 else 100.0
+
+    risky_orders = [
+        {
+            'order_no': n['order_no'],
+            'order_idx': n['order_idx'],
+            'location': n['location'],
+            'arrival_time': n['arrival_time'],
+            'window_end': n.get('window_end', ''),
+            'slack_minutes': n['slack_minutes'],
+        }
+        for n in timeline if n['type'] == 'pickup' and n['is_risky']
+    ]
+
+    return {
+        'timeline': timeline,
+        'on_time_rate': on_time_rate,
+        'risky_orders': risky_orders,
+        'start_time': timeline[0]['start_time'],
+        'end_time': timeline[-1]['end_time'],
+    }
+
+
 def nearest_neighbor_route(orders, depot_lat=31.2304, depot_lng=121.4737):
-    """
-    使用最近邻算法优化路线顺序
-    """
     if not orders:
         return []
 
@@ -126,9 +267,6 @@ def nearest_neighbor_route(orders, depot_lat=31.2304, depot_lng=121.4737):
 
 
 def calculate_total_route_distance(orders, depot_lat=31.2304, depot_lng=121.4737):
-    """
-    计算总行驶距离（仓库出发，最后回到仓库）
-    """
     if not orders:
         return 0.0
 
@@ -144,30 +282,104 @@ def calculate_total_route_distance(orders, depot_lat=31.2304, depot_lng=121.4737
     return round(total, 2)
 
 
-def greedy_assign_orders(trucks, orders):
+def diagnose_unassigned_order(order, trucks, existing_assignments, truck_loads, depot_lat, depot_lng):
     """
-    贪心算法分配订单到卡车
-    返回: {truck_id: [orders...], ...}
+    诊断一个订单无法分配的具体原因
     """
-    assignments = {truck.id: [] for truck in trucks}
-    truck_loads = {truck.id: {'weight': 0, 'volume': 0} for truck in trucks}
+    reasons = []
 
-    sorted_orders = sorted(orders, key=lambda o: (-o.weight, -o.volume))
+    any_capacity_ok = False
+    any_time_ok = False
+    candidates = []
+
+    for truck in trucks:
+        current_weight = truck_loads[truck.id]['weight']
+        current_volume = truck_loads[truck.id]['volume']
+        new_weight = current_weight + order.weight
+        new_volume = current_volume + order.volume
+
+        capacity_ok = new_weight <= truck.max_weight and new_volume <= truck.max_volume
+        if capacity_ok:
+            any_capacity_ok = True
+
+            temp_orders = existing_assignments[truck.id] + [order]
+            time_check = check_time_window_with_reason(temp_orders, 480, depot_lat, depot_lng)
+            if time_check['ok']:
+                any_time_ok = True
+                candidates.append(truck.name)
+            else:
+                if len(temp_orders) > 1:
+                    reasons.append(f"{truck.name}: {time_check.get('reason', '时间窗不可行').split(chr(10))[0]}")
+                else:
+                    reasons.append(f"{truck.name}: 单独行驶即超时（{time_check.get('reason', '').split(chr(10))[-1].strip()}")
+        else:
+            over_w = max(0, new_weight - truck.max_weight)
+            over_v = max(0, new_volume - truck.max_volume)
+            parts = []
+            if over_w > 0:
+                parts.append(f"超載 {(over_w/1000):.2f}t")
+            if over_v > 0:
+                parts.append(f"超容 {over_v:.1f}m³")
+            reasons.append(f"{truck.name}: {'、'.join(parts)}")
+
+    if not any_capacity_ok:
+        primary = "所有卡车容量不足（重量/容积均超限）"
+    elif not any_time_ok:
+        primary = "所有卡车路线加入后时间窗冲突"
+    else:
+        primary = "综合约束冲突"
+
+    return {
+        'primary': primary,
+        'details': reasons[:3],
+    }
+
+
+def greedy_assign_orders(trucks, orders, locked_truck_ids=None, locked_order_ids=None,
+                         existing_assignments=None, depot_lat=31.2304, depot_lng=121.4737):
+    """
+    支持锁定的贪心分配算法
+    - locked_truck_ids: 这些卡车保持现状，不参与新分配
+    - locked_order_ids: 这些订单保持现状，不再重分配
+    - existing_assignments: {truck_id: [orders...]} 当前已有的分配（锁定的卡车/订单要包含在内）
+    """
+    locked_truck_ids = set(locked_truck_ids or [])
+    locked_order_ids = set(locked_order_ids or [])
+    existing_assignments = existing_assignments or {}
+
+    assignments = {truck.id: list(existing_assignments.get(truck.id, [])) for truck in trucks}
+    truck_loads = {}
+    for truck in trucks:
+        orders_on_truck = assignments[truck.id]
+        truck_loads[truck.id] = {
+            'weight': sum(o.weight for o in orders_on_truck),
+            'volume': sum(o.volume for o in orders_on_truck),
+        }
+
+    available_trucks = [t for t in trucks if t.id not in locked_truck_ids]
+    locked_orders_set = set()
+    for tid, ords in assignments.items():
+        for o in ords:
+            locked_orders_set.add(o.id)
+
+    pool_orders = [o for o in orders if o.id not in locked_orders_set and o.id not in locked_order_ids]
+    sorted_orders = sorted(pool_orders, key=lambda o: (-o.weight, -o.volume))
     unassigned = []
+    unassigned_reasons = {}
 
     for order in sorted_orders:
         assigned = False
         candidate_trucks = []
 
-        for truck in trucks:
+        for truck in available_trucks:
             new_weight = truck_loads[truck.id]['weight'] + order.weight
             new_volume = truck_loads[truck.id]['volume'] + order.volume
 
             if new_weight <= truck.max_weight and new_volume <= truck.max_volume:
                 temp_orders = assignments[truck.id] + [order]
-                if check_time_window_feasible(temp_orders):
-                    current_dist = calculate_total_route_distance(assignments[truck.id])
-                    new_dist = calculate_total_route_distance(temp_orders)
+                if check_time_window_feasible(temp_orders, 480, depot_lat, depot_lng):
+                    current_dist = calculate_total_route_distance(assignments[truck.id], depot_lat, depot_lng)
+                    new_dist = calculate_total_route_distance(temp_orders, depot_lat, depot_lng)
                     added_dist = new_dist - current_dist
                     candidate_trucks.append((added_dist, truck))
 
@@ -181,27 +393,54 @@ def greedy_assign_orders(trucks, orders):
 
         if not assigned:
             unassigned.append(order)
+            diagnosis = diagnose_unassigned_order(order, trucks, assignments, truck_loads, depot_lat, depot_lng)
+            unassigned_reasons[order.id] = diagnosis
 
     result = {}
     for truck in trucks:
         truck_orders = assignments[truck.id]
-        optimized_route = nearest_neighbor_route(truck_orders)
+        optimized_route = nearest_neighbor_route(truck_orders, depot_lat, depot_lng)
         result[truck.id] = optimized_route
 
-    return result, unassigned
+    return result, unassigned, unassigned_reasons
 
 
-def get_route_waypoints(orders, depot_lat=31.2304, depot_lng=121.4737):
+def get_route_waypoints(orders, depot_lat=31.2304, depot_lng=121.4737, timeline_info=None):
     """
-    获取路径的所有经纬度点，用于地图绘制
+    获取路径的所有经纬度点，用于地图绘制，附带时间信息
     """
-    waypoints = [(depot_lat, depot_lng, '仓库 (起点)')]
+    timeline_nodes = {}
+    if timeline_info:
+        for n in timeline_info.get('timeline', []):
+            if n['type'] == 'pickup' and n.get('order_idx'):
+                timeline_nodes[f"pickup_{n['order_idx']}"] = n
+            elif n['type'] == 'delivery' and n.get('order_idx'):
+                timeline_nodes[f"delivery_{n['order_idx']}"] = n
+
+    waypoints = []
+    t_list = timeline_info.get('timeline', []) if timeline_info else []
+    depot_t = t_list[0] if t_list else {}
+    waypoints.append((depot_lat, depot_lng,
+                      f'🏭 仓库 (出发 {depot_t.get("start_time", "08:00")})'))
 
     for idx, order in enumerate(orders):
-        waypoints.append((order.pickup_lat, order.pickup_lng,
-                          f'{idx + 1}. 提货: {order.pickup_location} [{order.order_no}]'))
-        waypoints.append((order.delivery_lat, order.delivery_lng,
-                          f'{idx + 1}. 送货: {order.delivery_location} [{order.order_no}]'))
+        p_node = timeline_nodes.get(f'pickup_{idx+1}', {})
+        d_node = timeline_nodes.get(f'delivery_{idx+1}', {})
 
-    waypoints.append((depot_lat, depot_lng, '仓库 (终点)'))
+        risk_flag = ' ⚠️卡点' if p_node.get('is_risky') else ''
+        slack = f" (余{p_node.get('slack_minutes', '?')}分)" if p_node.get('slack_minutes') is not None and p_node.get('slack_minutes') < 30 else ''
+
+        pickup_desc = (f"{idx+1}.📤 提: {order.pickup_location}\n"
+                      f"到达 {p_node.get('arrival_time', '--:--')} / 截止 {order.pickup_window_end}{risk_flag}{slack}\n"
+                      f"货重 {order.weight}kg / {order.volume}m³ [{order.order_no}]")
+
+        delivery_desc = (f"{idx+1}.📥 送: {order.delivery_location}\n"
+                        f"到达 {d_node.get('arrival_time', '--:--')} [{order.order_no}]")
+
+        waypoints.append((order.pickup_lat, order.pickup_lng, pickup_desc))
+        waypoints.append((order.delivery_lat, order.delivery_lng, delivery_desc))
+
+    ret_node = t_list[-1] if t_list else {}
+    waypoints.append((depot_lat, depot_lng,
+                      f'🏭 仓库 (返回到达 {ret_node.get("end_time", "--:--")})'))
     return waypoints

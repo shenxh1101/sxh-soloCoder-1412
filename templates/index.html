@@ -129,6 +129,63 @@
         .file-label:hover { background: #bdbdbd; }
         
         .selected-truck-info { background: #e8eaf6; border-left: 4px solid #283593; padding: 10px 12px; border-radius: 4px; margin-bottom: 14px; font-size: 13px; }
+
+        .truck-card.locked { background: #fff8e1; border-left: 4px solid #fbc02d; }
+        .badge-on-time { padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; margin-right: 4px; }
+        .badge-on-time.green { background: #e8f5e9; color: #2e7d32; }
+        .badge-on-time.orange { background: #fff3e0; color: #f57c00; }
+        .lock-icon { font-size: 14px; margin-right: 4px; }
+
+        .timeline-container { margin-top: 12px; padding-top: 10px; border-top: 1px dashed #e0e0e0; }
+        .timeline-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; cursor: pointer; font-size: 13px; font-weight: 600; color: #1a237e; }
+        .timeline-toggle { transition: transform 0.2s; }
+        .timeline-toggle.collapsed { transform: rotate(-90deg); }
+        .timeline-content { display: flex; flex-direction: column; gap: 6px; }
+        .timeline-content.collapsed { display: none; }
+        .timeline-node { background: #f5f7ff; border: 1px solid #d1d9ff; border-radius: 6px; padding: 8px 10px; font-size: 11px; line-height: 1.5; }
+        .timeline-node.risky { background: #ffebee; border: 1px solid #ef9a9a; }
+        .timeline-node .node-title { font-weight: 600; margin-bottom: 2px; }
+        .timeline-node .node-time { color: #666; }
+        .timeline-node .node-deadline { color: #f57c00; font-weight: 500; }
+        .timeline-node.risky .node-deadline { color: #c62828; }
+
+        .order-unassigned-reason { background: #f5f5f5; color: #666; padding: 6px 8px; border-radius: 4px; font-size: 11px; margin-top: 6px; }
+        .order-header .lock-btn { margin-left: 6px; }
+
+        .import-modal { position: fixed; inset: 0; background: rgba(0,0,0,0.5); display: none; align-items: center; justify-content: center; z-index: 9999; }
+        .import-modal.active { display: flex; }
+        .import-modal-content { background: white; max-width: 900px; width: 90%; max-height: 85vh; display: flex; flex-direction: column; border-radius: 10px; overflow: hidden; }
+        .import-modal-header { padding: 16px 20px; border-bottom: 1px solid #eee; display: flex; justify-content: space-between; align-items: center; }
+        .import-modal-title { font-size: 17px; font-weight: 600; color: #1a237e; }
+        .import-modal-body { padding: 0; flex: 1; overflow: hidden; display: flex; flex-direction: column; }
+        .import-tabs { display: flex; border-bottom: 1px solid #eee; background: #fafafa; }
+        .import-tab { padding: 12px 20px; cursor: pointer; font-size: 13px; font-weight: 500; color: #666; border-bottom: 3px solid transparent; transition: all 0.2s; }
+        .import-tab:hover { background: #f0f4ff; color: #283593; }
+        .import-tab.active { color: #283593; border-bottom-color: #283593; background: white; }
+        .import-tab .count { background: #e0e0e0; color: #666; padding: 1px 7px; border-radius: 10px; font-size: 11px; margin-left: 4px; }
+        .import-tab.active .count { background: #283593; color: white; }
+        .import-table-container { flex: 1; overflow-y: auto; padding: 16px; }
+        .import-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+        .import-table th { background: #f5f7ff; padding: 10px; text-align: left; font-weight: 600; color: #1a237e; border-bottom: 2px solid #d1d9ff; position: sticky; top: 0; }
+        .import-table td { padding: 10px; border-bottom: 1px solid #eee; }
+        .import-table tr:hover td { background: #fafbff; }
+        .import-table .error-text { color: #c62828; }
+        .import-table .warn-text { color: #f57c00; }
+        .import-modal-footer { padding: 12px 20px; border-top: 1px solid #eee; display: flex; justify-content: flex-end; gap: 8px; }
+
+        .reason-card { background: #f5f7ff; border: 1px solid #d1d9ff; border-radius: 8px; margin-bottom: 8px; overflow: hidden; }
+        .reason-header { padding: 10px 14px; display: flex; justify-content: space-between; align-items: center; cursor: pointer; font-size: 13px; }
+        .reason-header:hover { background: #e8eaf6; }
+        .reason-name { font-weight: 600; color: #1a237e; }
+        .reason-count { background: #283593; color: white; padding: 2px 10px; border-radius: 10px; font-size: 11px; font-weight: 600; }
+        .reason-orders { padding: 10px 14px; background: white; border-top: 1px solid #eee; font-size: 12px; color: #555; display: none; }
+        .reason-orders.expanded { display: block; }
+        .reason-order-item { padding: 4px 0; border-bottom: 1px dashed #f0f0f0; }
+        .reason-order-item:last-child { border-bottom: none; }
+
+        .text-red { color: #c62828; font-weight: 600; }
+        .text-orange { color: #f57c00; font-weight: 600; }
+        .text-green { color: #2e7d32; font-weight: 600; }
     </style>
 </head>
 <body>
@@ -269,6 +326,36 @@
         </div>
     </div>
 
+    <div class="import-modal" id="importModal">
+        <div class="import-modal-content">
+            <div class="import-modal-header">
+                <div class="import-modal-title" id="importModalTitle">Excel 导入预览</div>
+                <button class="modal-close" onclick="closeImportModal()">×</button>
+            </div>
+            <div class="import-modal-body">
+                <div class="import-tabs">
+                    <div class="import-tab active" data-import-tab="parsed" onclick="switchImportTab('parsed')">
+                        可导入 <span class="count" id="tab-count-parsed">0</span>
+                    </div>
+                    <div class="import-tab" data-import-tab="empty" onclick="switchImportTab('empty')">
+                        空字段 <span class="count" id="tab-count-empty">0</span>
+                    </div>
+                    <div class="import-tab" data-import-tab="format" onclick="switchImportTab('format')">
+                        格式错误 <span class="count" id="tab-count-format">0</span>
+                    </div>
+                    <div class="import-tab" data-import-tab="duplicate" onclick="switchImportTab('duplicate')">
+                        重复单号 <span class="count" id="tab-count-duplicate">0</span>
+                    </div>
+                </div>
+                <div class="import-table-container" id="importTableContainer"></div>
+            </div>
+            <div class="import-modal-footer">
+                <button class="btn btn-secondary" onclick="closeImportModal()">取消</button>
+                <button class="btn btn-primary" id="confirmImportBtn" onclick="confirmImport()" disabled>确认导入 0 条订单</button>
+            </div>
+        </div>
+    </div>
+
     <div class="toast" id="toast"></div>
 
     <script>
@@ -282,6 +369,10 @@
         let map;
         let currentRoutes = {};
         let editingOrderId = null;
+        let collapsedTimelines = {};
+        let expandedReasons = {};
+        let importParseResult = null;
+        let currentImportTab = 'parsed';
 
         function init() {
             map = L.map('map').setView([DEPOT_LAT, DEPOT_LNG], 8);
@@ -338,22 +429,97 @@
             return 'fill-red';
         }
 
+        function getTimelineNodeEmoji(type) {
+            switch(type) {
+                case 'depot_out': return '🏭';
+                case 'pickup': return '📤';
+                case 'delivery': return '📥';
+                case 'depot_in': return '🏠';
+                default: return '📍';
+            }
+        }
+
+        function getTimelineNodeLabel(type) {
+            switch(type) {
+                case 'depot_out': return '出仓';
+                case 'pickup': return '提货';
+                case 'delivery': return '送货';
+                case 'depot_in': return '回仓';
+                default: return '节点';
+            }
+        }
+
+        function renderTruckTimeline(t) {
+            if (!t.timeline || !t.timeline.length) return '';
+            const collapsed = collapsedTimelines[t.id];
+            const nodes = t.timeline.map((node, idx) => {
+                const emoji = getTimelineNodeEmoji(node.type);
+                const label = getTimelineNodeLabel(node.type);
+                const timeStr = [node.arrive, node.start, node.end].filter(Boolean).join(' → ');
+                let deadlineStr = '';
+                if (node.deadline) {
+                    if (node.is_risky) {
+                        deadlineStr = `<span class="node-deadline">⚠️ 超时 ${Math.abs(node.slack_minutes || 0)}分</span>`;
+                    } else if (node.slack_minutes != null) {
+                        deadlineStr = `<span class="node-deadline">截止${node.deadline} 余裕${node.slack_minutes}分</span>`;
+                    } else {
+                        deadlineStr = `<span class="node-deadline">截止${node.deadline}</span>`;
+                    }
+                }
+                const riskyClass = node.is_risky ? ' risky' : '';
+                const orderNoStr = node.order_no ? ` <span style="color:#888;">(${node.order_no})</span>` : '';
+                return `
+                    <div class="timeline-node${riskyClass}">
+                        <div class="node-title">${emoji} ${label}${orderNoStr} · ${node.location || ''}</div>
+                        <div class="node-time">${timeStr || ''}</div>
+                        ${deadlineStr ? `<div>${deadlineStr}</div>` : ''}
+                    </div>
+                `;
+            }).join('');
+            return `
+                <div class="timeline-container">
+                    <div class="timeline-header" onclick="event.stopPropagation(); toggleTimeline(${t.id})">
+                        <span>⏱️ 时间轴 ${t.time_range ? `<span style="color:#888;font-weight:400;">(${t.time_range})</span>` : ''}</span>
+                        <span class="timeline-toggle ${collapsed ? 'collapsed' : ''}">▼</span>
+                    </div>
+                    <div class="timeline-content ${collapsed ? 'collapsed' : ''}">
+                        ${nodes}
+                    </div>
+                </div>
+            `;
+        }
+
+        function toggleTimeline(truckId) {
+            collapsedTimelines[truckId] = !collapsedTimelines[truckId];
+            renderTrucks();
+        }
+
         function renderTrucks() {
             const container = document.getElementById('trucks-container');
-            container.innerHTML = trucks.map(t => `
-                <div class="truck-card ${selectedTruckId === t.id ? 'active' : ''}" 
+            container.innerHTML = trucks.map(t => {
+                const onTimeRate = t.on_time_rate != null ? t.on_time_rate : 100;
+                const onTimeClass = onTimeRate < 100 ? 'orange' : 'green';
+                const lockedClass = t.locked ? 'locked' : '';
+                const lockIcon = t.locked ? '<span class="lock-icon">🔒</span>' : '';
+                const lockBtnText = t.locked ? '🔓 解锁' : '🔒 锁定';
+                return `
+                <div class="truck-card ${selectedTruckId === t.id ? 'active' : ''} ${lockedClass}" 
                      onclick="selectTruck(${t.id})" 
                      ondragover="handleDragOver(event, ${t.id})" 
                      ondragleave="handleDragLeave(event, ${t.id})" 
                      ondrop="handleDrop(event, ${t.id})">
                     <div class="truck-header">
                         <div>
-                            <span class="truck-name">${t.name}</span>
+                            ${lockIcon}<span class="truck-name">${t.name}</span>
                             <span class="truck-plate">${t.plate_number}</span>
+                            <span class="badge-on-time ${onTimeClass}">准点率 ${onTimeRate}%</span>
                         </div>
-                        <span class="truck-badge" style="background: ${TRUCK_COLORS[t.id]}22; color: ${TRUCK_COLORS[t.id]};">
-                            ${t.orders_count} 单
-                        </span>
+                        <div style="display:flex;align-items:center;gap:6px;">
+                            <span class="truck-badge" style="background: ${TRUCK_COLORS[t.id]}22; color: ${TRUCK_COLORS[t.id]};">
+                                ${t.orders_count} 单
+                            </span>
+                            <button class="btn btn-sm btn-secondary lock-btn" onclick="event.stopPropagation(); toggleTruckLock(${t.id})">${lockBtnText}</button>
+                        </div>
                     </div>
                     <div class="progress-grid">
                         <div class="progress-item">
@@ -389,14 +555,21 @@
                             <div class="stat-label">装载率</div>
                         </div>
                     </div>
+                    ${renderTruckTimeline(t)}
                     <div class="order-list">
-                        ${t.orders.length ? t.orders.map((o, i) => `
+                        ${t.orders.length ? t.orders.map((o, i) => {
+                            const orderLockIcon = o.locked ? '🔒' : '';
+                            const orderLockBtnText = o.locked ? '🔓' : '🔒';
+                            return `
                             <div class="order-item" draggable="true" 
                                  ondragstart="handleDragStart(event, ${o.id})" 
                                  ondragend="handleDragEnd(event)">
                                 <div class="order-header">
-                                    <span class="order-no">#${i+1} ${o.order_no}</span>
-                                    <span class="order-status status-${o.status}">${o.status}</span>
+                                    <span class="order-no">#${i+1} ${o.order_no} ${orderLockIcon}</span>
+                                    <div style="display:flex;align-items:center;gap:4px;">
+                                        <span class="order-status status-${o.status}">${o.status}</span>
+                                        <button class="btn btn-sm btn-secondary" onclick="event.stopPropagation(); toggleOrderLock(${o.id})" title="${o.locked ? '解锁' : '锁定'}">${orderLockBtnText}</button>
+                                    </div>
                                 </div>
                                 <div class="order-info">
                                     <div>📤 <span>提:</span> ${o.pickup_location}</div>
@@ -409,13 +582,13 @@
                                     <button class="btn btn-sm btn-secondary" onclick="deleteOrder(${o.id}, event)">删除</button>
                                 </div>
                             </div>
-                        `).join('') : '<div class="empty-state-text" style="text-align:center;padding:10px;color:#999;font-size:11px;">暂无订单分配</div>'}
+                        `}).join('') : '<div class="empty-state-text" style="text-align:center;padding:10px;color:#999;font-size:11px;">暂无订单分配</div>'}
                     </div>
                     ${t.orders.length ? `<div class="order-actions" style="margin-top:8px;">
-                        <button class="btn btn-sm btn-warning" style="width:100%;" onclick="reoptimizeTruck(${t.id})">🔧 优化路线</button>
+                        <button class="btn btn-sm btn-warning" style="width:100%;" onclick="event.stopPropagation(); reoptimizeTruck(${t.id})">🔧 优化路线</button>
                     </div>` : ''}
                 </div>
-            `).join('');
+            `}).join('');
 
             const legend = document.getElementById('legend-items');
             legend.innerHTML = trucks.map(t => `
@@ -433,25 +606,90 @@
                 container.innerHTML = '<div class="empty-state"><div class="empty-state-icon">📦</div><div class="empty-state-text">暂无未分配订单</div></div>';
                 return;
             }
-            container.innerHTML = unassigned.map(o => `
+            container.innerHTML = unassigned.map(o => {
+                const orderLockIcon = o.locked ? '🔒' : '';
+                const orderLockBtnText = o.locked ? '🔓' : '🔒';
+                const reasonHtml = o.unassigned_reason ? `<div class="order-unassigned-reason">⚠️ 未分配原因: ${o.unassigned_reason}</div>` : '';
+                return `
                 <div class="order-item" draggable="true" 
                      ondragstart="handleDragStart(event, ${o.id})" 
                      ondragend="handleDragEnd(event)">
                     <div class="order-header">
-                        <span class="order-no">${o.order_no}</span>
-                        <span class="order-status status-未分配">未分配</span>
+                        <span class="order-no">${o.order_no} ${orderLockIcon}</span>
+                        <div style="display:flex;align-items:center;gap:4px;">
+                            <span class="order-status status-未分配">未分配</span>
+                            <button class="btn btn-sm btn-secondary" onclick="event.stopPropagation(); toggleOrderLock(${o.id})" title="${o.locked ? '解锁' : '锁定'}">${orderLockBtnText}</button>
+                        </div>
                     </div>
                     <div class="order-info">
                         <div>📤 <span>提:</span> ${o.pickup_location}</div>
                         <div>📥 <span>送:</span> ${o.delivery_location}</div>
                         <div>⚖️ ${o.weight}kg · 📦 ${o.volume}m³ · ⏰ ${o.pickup_window_start}-${o.pickup_window_end}</div>
                     </div>
+                    ${reasonHtml}
                     <div class="order-actions">
                         <button class="btn btn-sm btn-secondary" onclick="editOrder(${o.id}, event)">编辑</button>
                         <button class="btn btn-sm btn-danger" onclick="deleteOrder(${o.id}, event)">删除</button>
                     </div>
                 </div>
-            `).join('');
+            `}).join('');
+        }
+
+        async function toggleTruckLock(id) {
+            try {
+                const truck = trucks.find(t => t.id === id);
+                if (!truck) return;
+                const newLocked = !truck.locked;
+                const res = await fetch(`/api/trucks/${id}/lock`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ locked: newLocked })
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    showToast(data.error || '操作失败', 'error');
+                    return;
+                }
+                const target = trucks.find(t => t.id === id);
+                if (target) target.locked = data.locked;
+                showToast(data.message || (newLocked ? '卡车已锁定' : '卡车已解锁'), 'success');
+                renderTrucks();
+                renderMapRoutes();
+            } catch (e) {
+                showToast('操作失败: ' + (e.message || e), 'error');
+            }
+        }
+
+        async function toggleOrderLock(id) {
+            try {
+                const order = allOrders.find(o => o.id === id);
+                if (!order) return;
+                const newLocked = !order.locked;
+                const res = await fetch(`/api/orders/${id}/lock`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ locked: newLocked })
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    showToast(data.error || '操作失败', 'error');
+                    return;
+                }
+                const target = allOrders.find(o => o.id === id);
+                if (target) target.locked = data.locked;
+                trucks.forEach(t => {
+                    const to = t.orders && t.orders.find(o => o.id === id);
+                    if (to) to.locked = data.locked;
+                });
+                showToast(data.message || (newLocked ? '订单已锁定' : '订单已解锁'), 'success');
+                renderUnassigned();
+                if (document.getElementById('tab-orders').classList.contains('active')) {
+                    loadAllOrders();
+                }
+                renderTrucks();
+            } catch (e) {
+                showToast('操作失败: ' + (e.message || e), 'error');
+            }
         }
 
         function renderMapRoutes() {
@@ -606,8 +844,15 @@
             try {
                 const res = await fetch('/api/assign', { method: 'POST' });
                 const data = await res.json();
-                showToast(`调度完成：${data.trucks.reduce((s,t) => s + t.orders_count, 0)} 单已分配` + 
-                    (data.total_unassigned ? `，${data.total_unassigned} 单无法分配` : ''), 'success');
+                let msg = `调度完成：${data.trucks.reduce((s,t) => s + t.orders_count, 0)} 单已分配` + 
+                    (data.total_unassigned ? `，${data.total_unassigned} 单无法分配` : '');
+                if (data.locked_trucks_count > 0 || data.locked_orders_count > 0) {
+                    const parts = [];
+                    if (data.locked_trucks_count > 0) parts.push(`${data.locked_trucks_count} 辆锁定卡车`);
+                    if (data.locked_orders_count > 0) parts.push(`${data.locked_orders_count} 张锁定订单`);
+                    msg += `（本次保留了 ${parts.join(' / ')}）`;
+                }
+                showToast(msg, 'success');
                 await loadData();
             } catch (e) { showToast('调度失败', 'error'); }
         }
@@ -719,11 +964,18 @@
                     container.innerHTML = '<div class="empty-state"><div class="empty-state-icon">📦</div><div class="empty-state-text">暂无订单</div></div>';
                     return;
                 }
-                container.innerHTML = orders.map(o => `
+                container.innerHTML = orders.map(o => {
+                    const orderLockIcon = o.locked ? '🔒' : '';
+                    const orderLockBtnText = o.locked ? '🔓' : '🔒';
+                    const reasonHtml = o.unassigned_reason && o.status === '未分配' ? `<div class="order-unassigned-reason">⚠️ 未分配原因: ${o.unassigned_reason}</div>` : '';
+                    return `
                     <div class="order-item">
                         <div class="order-header">
-                            <span class="order-no">${o.order_no}</span>
-                            <span class="order-status status-${o.status}">${o.status}</span>
+                            <span class="order-no">${o.order_no} ${orderLockIcon}</span>
+                            <div style="display:flex;align-items:center;gap:4px;">
+                                <span class="order-status status-${o.status}">${o.status}</span>
+                                <button class="btn btn-sm btn-secondary" onclick="event.stopPropagation(); toggleOrderLock(${o.id})" title="${o.locked ? '解锁' : '锁定'}">${orderLockBtnText}</button>
+                            </div>
                         </div>
                         <div class="order-info">
                             <div>📤 <span>提:</span> ${o.pickup_location}</div>
@@ -731,13 +983,14 @@
                             <div>⚖️ ${o.weight}kg · 📦 ${o.volume}m³ · ⏰ ${o.pickup_window_start}-${o.pickup_window_end}</div>
                             ${o.truck_name ? `<div style="color:#1a237e;">🚚 分配给: ${o.truck_name} (顺序 #${o.sequence})</div>` : ''}
                         </div>
+                        ${reasonHtml}
                         <div class="order-actions">
                             <button class="btn btn-sm btn-secondary" onclick="editOrder(${o.id}, event)">编辑</button>
                             ${o.status !== '已完成' ? `<button class="btn btn-sm btn-success" onclick="markComplete(${o.id}, event)">完成</button>` : ''}
                             <button class="btn btn-sm btn-danger" onclick="deleteOrder(${o.id}, event)">删除</button>
                         </div>
                     </div>
-                `).join('');
+                `}).join('');
             } catch (e) { showToast('加载失败', 'error'); }
         }
 
@@ -772,32 +1025,194 @@
             const form = new FormData();
             form.append('file', file);
             try {
-                showToast('正在导入文件 ' + file.name + '，请稍候...', 'info');
-                const res = await fetch('/api/orders/import', { method: 'POST', body: form });
+                showToast('正在解析文件 ' + file.name + '，请稍候...', 'info');
+                const res = await fetch('/api/orders/import/parse', { method: 'POST', body: form });
+                const data = await res.json();
+
+                if (!res.ok) {
+                    const errMsg = data.error || '解析失败 (HTTP ' + res.status + ')';
+                    showToast('解析失败', 'error');
+                    alert('❌ Excel解析失败\n\n' + errMsg);
+                    input.value = '';
+                    return;
+                }
+
+                importParseResult = data;
+                currentImportTab = 'parsed';
+                document.getElementById('tab-count-parsed').textContent = data.parsed_count || 0;
+                document.getElementById('tab-count-empty').textContent = data.empty_count || 0;
+                document.getElementById('tab-count-format').textContent = data.format_error_count || 0;
+                document.getElementById('tab-count-duplicate').textContent = data.duplicate_count || 0;
+
+                const confirmBtn = document.getElementById('confirmImportBtn');
+                const parsedCount = data.parsed_count || 0;
+                confirmBtn.disabled = parsedCount === 0;
+                confirmBtn.textContent = `确认导入 ${parsedCount} 条订单`;
+
+                switchImportTab('parsed');
+                document.getElementById('importModal').classList.add('active');
+                input.value = '';
+            } catch (e) {
+                const msg = '解析失败：' + (e.message || e);
+                showToast(msg, 'error');
+                alert('❌ 解析过程中发生异常\n\n' + msg);
+                input.value = '';
+            }
+        }
+
+        function closeImportModal() {
+            document.getElementById('importModal').classList.remove('active');
+            importParseResult = null;
+            document.getElementById('importFile').value = '';
+        }
+
+        function switchImportTab(tab) {
+            currentImportTab = tab;
+            document.querySelectorAll('.import-tab').forEach(t => {
+                t.classList.toggle('active', t.dataset.importTab === tab);
+            });
+            renderImportTabContent(tab);
+        }
+
+        function renderImportTabContent(tab) {
+            const container = document.getElementById('importTableContainer');
+            if (!importParseResult) {
+                container.innerHTML = '';
+                return;
+            }
+
+            if (tab === 'parsed') {
+                const list = importParseResult.parsed || [];
+                if (!list.length) {
+                    container.innerHTML = '<div class="empty-state"><div class="empty-state-icon">✅</div><div class="empty-state-text">无可导入的订单</div></div>';
+                    return;
+                }
+                container.innerHTML = `
+                    <table class="import-table">
+                        <thead>
+                            <tr>
+                                <th>行号</th>
+                                <th>订单号</th>
+                                <th>提货地址</th>
+                                <th>送货地址</th>
+                                <th>重量(kg)</th>
+                                <th>体积(m³)</th>
+                                <th>提货时间窗</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${list.map(r => `
+                                <tr>
+                                    <td>${r.row_idx}</td>
+                                    <td>${r.order_no || '-'}</td>
+                                    <td>${r['提货地址'] || r.pickup_location || '-'}</td>
+                                    <td>${r['送货地址'] || r.delivery_location || '-'}</td>
+                                    <td>${r['重量(kg)'] != null ? r['重量(kg)'] : (r.weight != null ? r.weight : '-')}</td>
+                                    <td>${r['体积(m³)'] != null ? r['体积(m³)'] : (r.volume != null ? r.volume : '-')}</td>
+                                    <td>${r['提货开始'] || r.pickup_window_start || ''}${r['提货结束'] || r.pickup_window_end ? ' ~ ' + (r['提货结束'] || r.pickup_window_end) : ''}</td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                `;
+            } else if (tab === 'empty') {
+                const list = importParseResult.empty || [];
+                if (!list.length) {
+                    container.innerHTML = '<div class="empty-state"><div class="empty-state-icon">✅</div><div class="empty-state-text">无空字段记录</div></div>';
+                    return;
+                }
+                container.innerHTML = `
+                    <table class="import-table">
+                        <thead>
+                            <tr>
+                                <th>行号</th>
+                                <th class="warn-text">缺失字段</th>
+                                <th>原始行内容</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${list.map(r => `
+                                <tr>
+                                    <td>${r.row_idx}</td>
+                                    <td class="warn-text">${(r.empty_fields || []).join('、')}</td>
+                                    <td style="color:#888;font-size:11px;">${JSON.stringify(r.raw || {}).substring(0, 200)}</td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                `;
+            } else if (tab === 'format') {
+                const list = importParseResult.format_errors || [];
+                if (!list.length) {
+                    container.innerHTML = '<div class="empty-state"><div class="empty-state-icon">✅</div><div class="empty-state-text">无格式错误</div></div>';
+                    return;
+                }
+                container.innerHTML = `
+                    <table class="import-table">
+                        <thead>
+                            <tr>
+                                <th>行号</th>
+                                <th class="error-text">格式错误</th>
+                                <th>原始行内容</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${list.map(r => `
+                                <tr>
+                                    <td>${r.row_idx}</td>
+                                    <td class="error-text">${(r.format_errors || []).join('；')}</td>
+                                    <td style="color:#888;font-size:11px;">${JSON.stringify(r.raw || {}).substring(0, 200)}</td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                `;
+            } else if (tab === 'duplicate') {
+                const list = importParseResult.duplicates || [];
+                if (!list.length) {
+                    container.innerHTML = '<div class="empty-state"><div class="empty-state-icon">✅</div><div class="empty-state-text">无重复单号</div></div>';
+                    return;
+                }
+                container.innerHTML = `
+                    <table class="import-table">
+                        <thead>
+                            <tr>
+                                <th>行号</th>
+                                <th>重复订单号</th>
+                                <th class="warn-text">重复原因</th>
+                                <th>原始行内容</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${list.map(r => `
+                                <tr>
+                                    <td>${r.row_idx}</td>
+                                    <td>${r.order_no || '-'}</td>
+                                    <td class="warn-text">${r.duplicate_reason || '-'}</td>
+                                    <td style="color:#888;font-size:11px;">${JSON.stringify(r.raw || {}).substring(0, 200)}</td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                `;
+            }
+        }
+
+        async function confirmImport() {
+            try {
+                showToast('正在导入，请稍候...', 'info');
+                const res = await fetch('/api/orders/import/confirm', { method: 'POST' });
                 const data = await res.json();
 
                 if (!res.ok) {
                     const errMsg = data.error || '导入失败 (HTTP ' + res.status + ')';
                     showToast('导入失败', 'error');
-                    alert('❌ Excel导入失败\n\n' + errMsg);
-                    input.value = '';
+                    alert('❌ 导入失败\n\n' + errMsg);
                     return;
                 }
 
-                showToast(data.message, 'success');
-
-                if (data.orders && data.orders.length) {
-                    allOrders = data.orders;
-                }
-
-                if (data.errors && data.errors.length) {
-                    const limit = Math.min(data.errors.length, 30);
-                    const preview = data.errors.slice(0, limit).join('\n');
-                    const more = data.errors.length > limit ? `\n... 还有 ${data.errors.length - limit} 条错误未显示` : '';
-                    alert('⚠️ 导入完成，但存在以下问题（共' + data.errors.length + '条）：\n\n' + preview + more);
-                }
-
-                input.value = '';
+                showToast(`✅ 成功导入 ${data.imported} 条订单`, 'success');
+                closeImportModal();
                 await loadData();
                 if (document.getElementById('tab-orders').classList.contains('active')) {
                     await loadAllOrders();
@@ -806,7 +1221,6 @@
                 const msg = '导入失败：' + (e.message || e);
                 showToast(msg, 'error');
                 alert('❌ 导入过程中发生异常\n\n' + msg);
-                input.value = '';
             }
         }
 
@@ -814,16 +1228,117 @@
             window.location.href = '/api/schedule/export';
         }
 
+        function toggleReason(idx) {
+            expandedReasons[idx] = !expandedReasons[idx];
+            loadReport();
+        }
+
         async function loadReport() {
             const date = document.getElementById('reportDate').value;
             try {
                 const report = await fetch(`/api/daily-report?date=${date}`).then(r => r.json());
                 const container = document.getElementById('report-container');
+
+                const overallRate = report.overall_on_time_rate != null ? report.overall_on_time_rate : 100;
+                const overallRateClass = overallRate < 100 ? 'text-orange' : 'text-green';
+
+                const unassignedReasonsHtml = (report.unassigned_reasons || []).length ? `
+                    <div class="section-title" style="margin-top:20px;">未分配原因分布</div>
+                    ${(report.unassigned_reasons || []).map((r, idx) => {
+                        const expanded = expandedReasons[idx];
+                        const ordersHtml = (r.orders || []).map(o => `
+                            <div class="reason-order-item">${o}</div>
+                        `).join('') + (r.has_more ? `<div class="reason-order-item" style="color:#999;">... 还有更多订单</div>` : '');
+                        return `
+                            <div class="reason-card">
+                                <div class="reason-header" onclick="toggleReason(${idx})">
+                                    <span class="reason-name">${r.reason || '未知原因'}</span>
+                                    <span class="reason-count">${r.count} 单</span>
+                                </div>
+                                <div class="reason-orders ${expanded ? 'expanded' : ''}">
+                                    ${ordersHtml}
+                                </div>
+                            </div>
+                        `;
+                    }).join('')}
+                ` : '';
+
+                const riskyOrdersHtml = (report.risky_orders || []).length ? `
+                    <div class="section-title" style="margin-top:20px;">超时/风险订单明细</div>
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th>车辆</th>
+                                <th>订单号</th>
+                                <th>提货点</th>
+                                <th>预计到达</th>
+                                <th>截止时间</th>
+                                <th>余裕分钟</th>
+                                <th>状态</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${(report.risky_orders || []).map(o => {
+                                const isRisky = (o.slack || 0) < 0;
+                                return `
+                                    <tr>
+                                        <td><b style="color:${TRUCK_COLORS[o.truck_id] || '#333'};">${o.truck_name || '-'}</b></td>
+                                        <td>${o.order_no || '-'}</td>
+                                        <td>${o.location || '-'}</td>
+                                        <td>${o.arrive || '-'}</td>
+                                        <td>${o.deadline || '-'}</td>
+                                        <td class="${isRisky ? 'text-red' : 'text-orange'}">${o.slack != null ? o.slack + ' 分' : '-'}</td>
+                                        <td>${isRisky ? '<span class="text-red">⚠️ 风险</span>' : '<span class="text-orange">⚡ 紧张</span>'}</td>
+                                    </tr>
+                                `;
+                            }).join('')}
+                        </tbody>
+                    </table>
+                ` : '';
+
+                const unassignedDetailHtml = (report.unassigned_orders_detail || []).length ? `
+                    <div class="section-title" style="margin-top:20px;">未分配订单明细</div>
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th>订单号</th>
+                                <th>提货 → 送货</th>
+                                <th>重量/体积</th>
+                                <th>时间窗</th>
+                                <th>原因</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${(report.unassigned_orders_detail || []).map(o => `
+                                <tr>
+                                    <td>${o.order_no || '-'}</td>
+                                    <td>📤 ${o.pickup_location || '-'}<br/>📥 ${o.delivery_location || '-'}</td>
+                                    <td>${o.weight || 0}kg / ${o.volume || 0}m³</td>
+                                    <td>${o.pickup_window || '-'}</td>
+                                    <td class="warn-text">${o.reason || '-'}</td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                ` : '';
+
                 container.innerHTML = `
-                    <div class="report-summary">
+                    <div class="report-summary" style="grid-template-columns: repeat(7, 1fr);">
                         <div class="report-card">
                             <div class="report-value">${report.total_orders}</div>
                             <div class="report-label">总订单数</div>
+                        </div>
+                        <div class="report-card">
+                            <div class="report-value">${report.total_orders_unassigned != null ? report.total_orders_unassigned : 0}</div>
+                            <div class="report-label" style="color:#c62828;">未分配订单</div>
+                        </div>
+                        <div class="report-card">
+                            <div class="report-value ${overallRateClass}">${overallRate}<span style="font-size:14px;">%</span></div>
+                            <div class="report-label">整体准点率</div>
+                        </div>
+                        <div class="report-card">
+                            <div class="report-value text-red">${report.total_risky_orders != null ? report.total_risky_orders : 0}</div>
+                            <div class="report-label">超时风险单</div>
                         </div>
                         <div class="report-card">
                             <div class="report-value">${report.total_weight_tonnes}<span style="font-size:14px;">t</span></div>
@@ -835,7 +1350,7 @@
                         </div>
                         <div class="report-card">
                             <div class="report-value">${report.total_fuel_liters}<span style="font-size:14px;">L</span></div>
-                            <div class="report-label">燃油消耗 (￥${report.fuel_cost_estimated})</div>
+                            <div class="report-label">燃油消耗(￥${report.fuel_cost_estimated})</div>
                         </div>
                     </div>
 
@@ -843,7 +1358,8 @@
                     <div style="margin-bottom:16px;padding:12px;background:#f5f7ff;border-radius:8px;font-size:13px;">
                         ✅ 已完成: <b>${report.total_orders_completed}</b> 单 &nbsp;&nbsp;|&nbsp;&nbsp;
                         🔄 已分配: <b>${report.total_orders_assigned}</b> 单 &nbsp;&nbsp;|&nbsp;&nbsp;
-                        📋 总计: <b>${report.total_orders}</b> 单
+                        📋 总计: <b>${report.total_orders}</b> 单 &nbsp;&nbsp;|&nbsp;&nbsp;
+                        ❌ 未分配: <b style="color:#c62828;">${report.total_orders_unassigned != null ? report.total_orders_unassigned : 0}</b> 单
                     </div>
 
                     <div class="section-title">车辆明细</div>
@@ -855,14 +1371,22 @@
                                 <th>订单数</th>
                                 <th>装载重量</th>
                                 <th>载重利用率</th>
+                                <th>准点率</th>
+                                <th>风险订单</th>
+                                <th>运营时段</th>
                                 <th>行驶里程</th>
                                 <th>预估油耗</th>
                             </tr>
                         </thead>
                         <tbody>
-                            ${report.trucks.map(t => `
+                            ${report.trucks.map(t => {
+                                const onTime = t.on_time_rate != null ? t.on_time_rate : 100;
+                                const onTimeClass = onTime < 100 ? 'text-red' : 'text-green';
+                                const riskyCount = t.risky_count != null ? t.risky_count : 0;
+                                const riskyClass = riskyCount > 0 ? 'text-red' : '';
+                                return `
                                 <tr>
-                                    <td><b style="color:${TRUCK_COLORS[t.truck_id] || '#333'};">${t.truck_name}</b></td>
+                                    <td><b style="color:${TRUCK_COLORS[t.truck_id] || '#333'};">${t.locked ? '🔒 ' : ''}${t.truck_name}</b></td>
                                     <td>${t.plate_number}</td>
                                     <td>${t.orders_count}</td>
                                     <td>${(t.total_weight/1000).toFixed(2)}t</td>
@@ -874,12 +1398,19 @@
                                             <span>${t.weight_utilization}%</span>
                                         </div>
                                     </td>
+                                    <td class="${onTimeClass}">${onTime}%</td>
+                                    <td class="${riskyClass}">${riskyCount} 单</td>
+                                    <td>${t.time_range || '-'}</td>
                                     <td>${t.total_distance} km</td>
                                     <td>${t.fuel_estimated} L</td>
                                 </tr>
-                            `).join('')}
+                            `}).join('')}
                         </tbody>
                     </table>
+
+                    ${unassignedReasonsHtml}
+                    ${riskyOrdersHtml}
+                    ${unassignedDetailHtml}
                 `;
             } catch (e) { showToast('加载报表失败', 'error'); }
         }
@@ -893,6 +1424,59 @@
         }
 
         init();
+
+        /*
+         * 本次改造改动了以下函数/模块：
+         *
+         * 【新增CSS样式】
+         * - .truck-card.locked / .badge-on-time / .lock-icon：卡车锁定与准点率徽章样式
+         * - .timeline-*：卡车时间轴区域（含折叠、节点、风险高亮）
+         * - .order-unassigned-reason：未分配原因灰底小字
+         * - .import-modal / .import-*：Excel导入预览Modal与Tab/表格样式
+         * - .reason-card / .reason-*：未分配原因分布可展开卡片
+         * - .text-red / .text-orange / .text-green：状态文字颜色
+         *
+         * 【新增HTML结构】
+         * - #importModal：Excel导入预览Modal（含4个Tab和确认按钮）
+         *
+         * 【新增全局变量】
+         * - collapsedTimelines：各卡车时间轴折叠状态
+         * - expandedReasons：日报未分配原因展开状态
+         * - importParseResult / currentImportTab：导入预览数据与当前Tab
+         *
+         * 【新增函数】
+         * - getTimelineNodeEmoji() / getTimelineNodeLabel()：时间轴节点图标与标签
+         * - renderTruckTimeline() / toggleTimeline()：渲染卡车时间轴与折叠切换
+         * - toggleTruckLock()：锁定/解锁卡车（POST /api/trucks/<id>/lock）
+         * - toggleOrderLock()：锁定/解锁订单（POST /api/orders/<id>/lock）
+         * - closeImportModal() / switchImportTab() / renderImportTabContent() / confirmImport()：
+         *   Excel导入预览流程（parse → 预览Modal → confirm）
+         * - toggleReason()：日报未分配原因展开/收起
+         *
+         * 【修改函数】
+         * - renderTrucks()：
+         *     · 卡片头部新增 🔒 锁定图标、准点率徽章、锁定/解锁按钮
+         *     · 锁定状态下卡片加淡金色背景+金黄左边框
+         *     · stats下方新增可折叠时间轴（出仓→提货→送货→...→回仓）
+         *     · 风险节点浅红背景+红色边框，显示 ⚠️ 超时 -N分
+         *     · 每个订单item头部新增锁定按钮与🔒图标
+         * - renderUnassigned()：
+         *     · 每个未分配订单新增锁定按钮与🔒图标
+         *     · 如有 unassigned_reason 显示灰底小字原因
+         * - loadAllOrders()：
+         *     · 所有订单列表新增锁定按钮、🔒图标、未分配原因显示
+         * - runAssignment()：
+         *     · 调度完成后若有 locked_trucks_count/locked_orders_count 则追加提示
+         * - importOrders()：
+         *     · 改为两步流程：先 /api/orders/import/parse 再弹出预览Modal
+         *     · 保留原接口兼容（不删除 /api/orders/import 逻辑，原流程改为预览+确认）
+         * - loadReport()：
+         *     · 顶部指标卡新增：未分配订单数、整体准点率、超时风险单数
+         *     · 车辆明细表新增：准点率列（<100标红）、风险订单数列、运营时段列、锁定🔒标识
+         *     · 新增「未分配原因分布」可展开卡片列表
+         *     · 新增「超时/风险订单明细」表格
+         *     · 新增「未分配订单明细」表格
+         */
     </script>
 </body>
 </html>
