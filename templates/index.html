@@ -52,6 +52,28 @@
         .truck-plate { font-size: 12px; color: #888; background: #f0f0f0; padding: 2px 8px; border-radius: 4px; }
         .truck-badge { padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; }
         
+        .progress-section { background: #f8faff; border: 1px solid #d1d9ff; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+        .progress-section-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+        .progress-status-badge { padding: 3px 10px; border-radius: 12px; font-size: 11px; font-weight: 600; }
+        .progress-status-waiting { background: #e3f2fd; color: #1565c0; }
+        .progress-status-in_transit { background: #e8f5e9; color: #2e7d32; }
+        .progress-status-loading { background: #fff3e0; color: #e65100; }
+        .progress-status-unloading { background: #f3e5f5; color: #7b1fa2; }
+        .progress-status-finished { background: #e8eaf6; color: #283593; }
+        .progress-status-returning { background: #e0f7fa; color: #00838f; }
+        .progress-stops-info { font-size: 12px; color: #666; }
+        .progress-stops-info b { color: #1a237e; }
+        .progress-main-bar { height: 10px; background: #e0e0e0; border-radius: 5px; overflow: hidden; margin-bottom: 8px; }
+        .progress-main-fill { height: 100%; border-radius: 5px; transition: width 0.3s; }
+        .progress-main-fill.normal { background: linear-gradient(90deg, #4caf50, #2e7d32); }
+        .progress-main-fill.delayed { background: linear-gradient(90deg, #ef5350, #c62828); }
+        .progress-main-fill.finished { background: linear-gradient(90deg, #42a5f5, #1565c0); }
+        .progress-next-stop { font-size: 11px; color: #555; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+        .progress-next-stop .next-label { color: #888; }
+        .progress-next-stop .next-name { font-weight: 600; color: #1a237e; }
+        .progress-next-stop .next-time { background: #e8eaf6; color: #283593; padding: 1px 6px; border-radius: 4px; font-weight: 500; }
+        .progress-delay-badge { background: #ffebee; color: #c62828; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; }
+        
         .progress-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
         .progress-item { }
         .progress-label { font-size: 11px; color: #666; margin-bottom: 4px; display: flex; justify-content: space-between; }
@@ -226,6 +248,28 @@
         .text-red { color: #c62828; font-weight: 600; }
         .text-orange { color: #f57c00; font-weight: 600; }
         .text-green { color: #2e7d32; font-weight: 600; }
+
+        .unassigned-group { margin-bottom: 12px; border: 1px solid #e0e0e0; border-radius: 8px; overflow: hidden; }
+        .unassigned-group-header { padding: 10px 14px; background: #fafafa; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
+        .unassigned-group-header:hover { background: #f0f4ff; }
+        .unassigned-group-title { font-weight: 600; color: #1a237e; font-size: 13px; display: flex; align-items: center; gap: 8px; }
+        .unassigned-group-count { background: #283593; color: white; padding: 2px 10px; border-radius: 10px; font-size: 11px; font-weight: 600; }
+        .unassigned-group-toggle { transition: transform 0.2s; color: #888; font-size: 12px; }
+        .unassigned-group-toggle.collapsed { transform: rotate(-90deg); }
+        .unassigned-group-content { display: none; background: white; }
+        .unassigned-group-content.expanded { display: block; }
+        
+        .unassigned-city-group { padding: 8px 14px 8px 28px; border-bottom: 1px dashed #f0f0f0; }
+        .unassigned-city-group:last-child { border-bottom: none; }
+        .unassigned-city-title { font-size: 12px; font-weight: 600; color: #555; margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
+        .unassigned-city-count { background: #e0e0e0; color: #666; padding: 1px 6px; border-radius: 8px; font-size: 10px; }
+        
+        .unassigned-order-item { padding: 6px 8px; font-size: 11px; line-height: 1.6; border-radius: 4px; margin-bottom: 4px; }
+        .unassigned-order-item:hover { background: #f5f7ff; }
+        .unassigned-order-item:last-child { margin-bottom: 0; }
+        .unassigned-order-no { font-weight: 600; color: #1a237e; }
+        .unassigned-order-locations { color: #666; margin-top: 2px; }
+        .unassigned-order-reason { color: #f57c00; margin-top: 2px; font-size: 10px; }
     </style>
 </head>
 <body>
@@ -415,6 +459,8 @@
         let importParseResult = null;
         let currentImportTab = 'parsed';
         let importSelectedIndices = new Set();
+        let expandedUnassignedGroups = {};
+        let expandedUnassignedCities = {};
 
         function init() {
             map = L.map('map').setView([DEPOT_LAT, DEPOT_LNG], 8);
@@ -473,6 +519,87 @@
             if (pct < 60) return 'fill-green';
             if (pct < 85) return 'fill-yellow';
             return 'fill-red';
+        }
+
+        function getProgressStatusText(status) {
+            const map = {
+                'waiting': '待出发',
+                'in_transit': '行驶中',
+                'loading': '装卸中',
+                'unloading': '装卸中',
+                'finished': '已完成',
+                'returning': '返程中',
+                'idle': '空闲'
+            };
+            return map[status] || status;
+        }
+
+        function getNextStopLabel(type) {
+            const map = {
+                'depot': '仓库出发',
+                'depot_return': '返回仓库',
+                'pickup': '提货',
+                'delivery': '送货'
+            };
+            return map[type] || type;
+        }
+
+        function renderTruckProgress(t) {
+            if (!t.progress) return '';
+            const p = t.progress;
+            const statusText = getProgressStatusText(p.status);
+            const statusClass = `progress-status-${p.status || 'idle'}`;
+            
+            let fillClass = 'normal';
+            if (p.status === 'finished') {
+                fillClass = 'finished';
+            } else if (p.delay_minutes > 0) {
+                fillClass = 'delayed';
+            }
+            
+            const delayHtml = p.delay_minutes > 0 
+                ? `<span class="progress-delay-badge">晚点 ${p.delay_minutes} 分钟</span>` 
+                : '';
+            
+            let nextStopHtml = '';
+            if (p.next_node) {
+                const nextType = getNextStopLabel(p.next_node.type);
+                const nextName = p.next_node.label || p.next_node.location || '';
+                const nextTime = p.next_node.arrival_time || '--:--';
+                nextStopHtml = `
+                    <div class="progress-next-stop">
+                        <span class="next-label">下一站:</span>
+                        <span class="next-name">${nextType} - ${nextName}</span>
+                        <span class="next-time">预计 ${nextTime}</span>
+                    </div>
+                `;
+            } else if (p.status === 'finished') {
+                nextStopHtml = `
+                    <div class="progress-next-stop">
+                        <span class="next-label">状态:</span>
+                        <span class="next-name" style="color:#283593;">运输任务已完成</span>
+                    </div>
+                `;
+            }
+            
+            const completedStops = p.completed_stops || 0;
+            const totalStops = p.total_stops || 0;
+            
+            return `
+                <div class="progress-section">
+                    <div class="progress-section-header">
+                        <span class="progress-status-badge ${statusClass}">${statusText}</span>
+                        <span class="progress-stops-info">
+                            站点: <b>${completedStops}</b> / ${totalStops}
+                        </span>
+                        ${delayHtml}
+                    </div>
+                    <div class="progress-main-bar">
+                        <div class="progress-main-fill ${fillClass}" style="width:${p.progress_pct || 0}%"></div>
+                    </div>
+                    ${nextStopHtml}
+                </div>
+            `;
         }
 
         function getTimelineNodeEmoji(type) {
@@ -624,6 +751,7 @@
                             <button class="btn btn-sm btn-secondary lock-btn" onclick="event.stopPropagation(); toggleTruckLock(${t.id})">${lockBtnText}</button>
                         </div>
                     </div>
+                    ${renderTruckProgress(t)}
                     <div class="progress-grid">
                         <div class="progress-item">
                             <div class="progress-label">
@@ -858,9 +986,252 @@
             }
         }
 
+        let highlightedTruckId = null;
+        let originalRouteStyles = {};
+
         function selectTruck(id) {
             selectedTruckId = selectedTruckId === id ? null : id;
             renderTrucks();
+            if (selectedTruckId) {
+                highlightTruckRoute(selectedTruckId);
+            } else {
+                clearMapHighlight();
+            }
+        }
+
+        function highlightTruckRoute(truckId) {
+            clearMapHighlight();
+            highlightedTruckId = truckId;
+            
+            const route = currentRoutes[truckId];
+            if (!route) return;
+            
+            if (route.line) {
+                originalRouteStyles[truckId] = {
+                    weight: route.line.options.weight,
+                    opacity: route.line.options.opacity,
+                    color: route.line.options.color
+                };
+                route.line.setStyle({
+                    weight: 8,
+                    opacity: 1.0
+                });
+                route.line.bringToFront();
+            }
+            
+            route.markers.forEach((m, idx) => {
+                if (m._icon) {
+                    m._icon.style.transform = 'translate(-50%, -50%) scale(1.3)';
+                    m._icon.style.zIndex = '1000';
+                    m._icon.style.transition = 'transform 0.3s';
+                }
+            });
+            
+            if (route.line) {
+                const bounds = route.line.getBounds();
+                if (bounds.isValid()) {
+                    map.fitBounds(bounds, { padding: [80, 80] });
+                }
+            }
+        }
+
+        function highlightOrderLocation(orderNo) {
+            clearMapHighlight();
+            
+            for (const [truckId, route] of Object.entries(currentRoutes)) {
+                const truck = trucks.find(t => t.id == truckId);
+                if (!truck || !truck.orders) continue;
+                
+                const orderIdx = truck.orders.findIndex(o => o.order_no === orderNo);
+                if (orderIdx === -1) continue;
+                
+                highlightedTruckId = parseInt(truckId);
+                
+                if (route.line) {
+                    originalRouteStyles[truckId] = {
+                        weight: route.line.options.weight,
+                        opacity: route.line.options.opacity,
+                        color: route.line.options.color
+                    };
+                    route.line.setStyle({
+                        weight: 6,
+                        opacity: 0.9
+                    });
+                    route.line.bringToFront();
+                }
+                
+                const pickupMarkerIdx = orderIdx * 2 + 1;
+                const deliveryMarkerIdx = orderIdx * 2 + 2;
+                
+                route.markers.forEach((m, idx) => {
+                    if (m._icon) {
+                        if (idx === pickupMarkerIdx || idx === deliveryMarkerIdx) {
+                            m._icon.style.transform = 'translate(-50%, -50%) scale(1.5)';
+                            m._icon.style.zIndex = '1000';
+                            m._icon.style.transition = 'transform 0.3s';
+                            if (idx === pickupMarkerIdx) {
+                                m.openPopup();
+                            }
+                        }
+                    }
+                });
+                
+                if (pickupMarkerIdx < route.markers.length) {
+                    const marker = route.markers[pickupMarkerIdx];
+                    if (marker) {
+                        map.setView(marker.getLatLng(), 14, { animate: true });
+                    }
+                }
+                
+                break;
+            }
+        }
+
+        function clearMapHighlight() {
+            for (const [truckId, route] of Object.entries(currentRoutes)) {
+                const original = originalRouteStyles[truckId];
+                if (route.line && original) {
+                    route.line.setStyle({
+                        weight: original.weight,
+                        opacity: original.opacity
+                    });
+                }
+                
+                route.markers.forEach(m => {
+                    if (m._icon) {
+                        m._icon.style.transform = 'translate(-50%, -50%) scale(1)';
+                        m._icon.style.zIndex = '';
+                    }
+                });
+            }
+            
+            originalRouteStyles = {};
+            highlightedTruckId = null;
+            
+            if (document.getElementById('tab-report') && document.getElementById('tab-report').classList.contains('active')) {
+                loadReport();
+            }
+        }
+
+        async function highlightReportTruck(truckId) {
+            if (trucks.length === 0) {
+                await loadData();
+            }
+            highlightTruckRoute(truckId);
+            loadReport();
+        }
+
+        async function highlightRiskOrder(orderNo) {
+            if (trucks.length === 0) {
+                await loadData();
+            }
+            highlightOrderLocation(orderNo);
+        }
+
+        function extractCity(location) {
+            if (!location) return '其他';
+            const cityPatterns = [
+                /([\u4e00-\u9fa5]{2,4}市)/,
+                /([\u4e00-\u9fa5]{2,4}区)/,
+                /([\u4e00-\u9fa5]{2,4}县)/,
+                /([\u4e00-\u9fa5]{2,4}镇)/,
+                /([\u4e00-\u9fa5]{2,3}路)/,
+            ];
+            for (const pattern of cityPatterns) {
+                const match = location.match(pattern);
+                if (match) return match[1];
+            }
+            return location.substring(0, 6) || '其他';
+        }
+
+        function toggleUnassignedGroup(idx) {
+            expandedUnassignedGroups[idx] = !expandedUnassignedGroups[idx];
+            loadReport();
+        }
+
+        function toggleUnassignedCity(key) {
+            expandedUnassignedCities[key] = !expandedUnassignedCities[key];
+            loadReport();
+        }
+
+        function renderUnassignedGrouped(orders) {
+            if (!orders || !orders.length) return '';
+            
+            const reasonGroups = {};
+            orders.forEach(o => {
+                const fullReason = o.reason || o.unassigned_reason || '未知原因';
+                const primaryReason = fullReason.split('\n')[0].split('；')[0].split(';')[0];
+                if (!reasonGroups[primaryReason]) {
+                    reasonGroups[primaryReason] = [];
+                }
+                reasonGroups[primaryReason].push(o);
+            });
+            
+            const sortedReasons = Object.keys(reasonGroups).sort((a, b) => 
+                reasonGroups[b].length - reasonGroups[a].length
+            );
+            
+            return sortedReasons.map((reason, idx) => {
+                const groupOrders = reasonGroups[reason];
+                const expanded = expandedUnassignedGroups[idx];
+                
+                const cityGroups = {};
+                groupOrders.forEach(o => {
+                    const city = extractCity(o.pickup_location);
+                    if (!cityGroups[city]) {
+                        cityGroups[city] = [];
+                    }
+                    cityGroups[city].push(o);
+                });
+                
+                const sortedCities = Object.keys(cityGroups).sort((a, b) => 
+                    cityGroups[b].length - cityGroups[a].length
+                );
+                
+                const citiesHtml = sortedCities.map(city => {
+                    const cityOrders = cityGroups[city];
+                    const cityKey = `${idx}_${city}`;
+                    const cityExpanded = expandedUnassignedCities[cityKey] !== false;
+                    
+                    const ordersHtml = cityOrders.map(o => `
+                        <div class="unassigned-order-item">
+                            <div class="unassigned-order-no">${o.order_no || '-'}</div>
+                            <div class="unassigned-order-locations">
+                                📤 ${o.pickup_location || '-'} → 📥 ${o.delivery_location || '-'}
+                            </div>
+                            <div class="unassigned-order-reason">⚠️ ${o.reason || o.unassigned_reason || '-'}</div>
+                        </div>
+                    `).join('');
+                    
+                    return `
+                        <div class="unassigned-city-group">
+                            <div class="unassigned-city-title" onclick="toggleUnassignedCity('${cityKey}');" style="cursor:pointer;">
+                                <span style="display:inline-block;transition:transform 0.2s;${cityExpanded ? '' : 'transform:rotate(-90deg);'}">▼</span>
+                                <span>📍 ${city}</span>
+                                <span class="unassigned-city-count">${cityOrders.length} 单</span>
+                            </div>
+                            <div style="${cityExpanded ? 'display:block;' : 'display:none;'}">
+                                ${ordersHtml}
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+                
+                return `
+                    <div class="unassigned-group">
+                        <div class="unassigned-group-header" onclick="toggleUnassignedGroup(${idx});">
+                            <span class="unassigned-group-title">
+                                <span class="unassigned-group-toggle ${expanded ? '' : 'collapsed'}">▼</span>
+                                ${reason}
+                            </span>
+                            <span class="unassigned-group-count">${groupOrders.length} 单</span>
+                        </div>
+                        <div class="unassigned-group-content ${expanded ? 'expanded' : ''}">
+                            ${citiesHtml}
+                        </div>
+                    </div>
+                `;
+            }).join('');
         }
 
         let draggedOrderId = null;
@@ -953,21 +1324,59 @@
 
         async function removeFromTruck(orderId, e) {
             e.stopPropagation();
+            
+            const order = allOrders.find(o => o.id === orderId);
+            if (order && order.locked) {
+                showToast(`订单 [${order.order_no}] 已锁定，无法移除`, 'error');
+                return;
+            }
+            
+            const sourceTruck = trucks.find(t => t.orders && t.orders.some(o => o.id === orderId));
+            if (sourceTruck && sourceTruck.locked) {
+                showToast(`卡车「${sourceTruck.name}」已锁定，不能从中移除订单`, 'error');
+                return;
+            }
+            
             if (!confirm('从卡车移除该订单？')) return;
             try {
-                await fetch(`/api/assignments/${orderId}/move`, {
+                const res = await fetch(`/api/assignments/${orderId}/move`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ target_truck_id: null })
                 });
+                if (!res.ok) {
+                    const err = await res.json();
+                    showToast(err.error || '移除失败', 'error');
+                    return;
+                }
                 showToast('已移除', 'success');
                 await loadData();
             } catch (e) { showToast('操作失败', 'error'); }
         }
 
         async function reoptimizeTruck(truckId) {
+            const truck = trucks.find(t => t.id === truckId);
+            if (!truck) return;
+            
+            if (truck.locked) {
+                showToast(`卡车「${truck.name}」已锁定，无法优化路线`, 'error');
+                return;
+            }
+            
+            const lockedOrders = (truck.orders || []).filter(o => o.locked);
+            if (lockedOrders.length > 0) {
+                const lockedNos = lockedOrders.map(o => o.order_no).join('、');
+                showToast(`路线包含锁定订单 [${lockedNos}]，不能整体优化顺序`, 'error');
+                return;
+            }
+            
             try {
                 const res = await fetch(`/api/reoptimize/${truckId}`, { method: 'POST' });
+                if (!res.ok) {
+                    const err = await res.json();
+                    showToast(err.error || '优化失败', 'error');
+                    return;
+                }
                 await res.json();
                 showToast('路线已优化', 'success');
                 await loadData();
@@ -1518,7 +1927,7 @@
                                 const arrivalTime = o.arrival_time || o.arrive || '-';
                                 const deadline = o.window_end || o.deadline || '-';
                                 return `
-                                    <tr>
+                                    <tr style="cursor:pointer;" onclick="highlightRiskOrder('${o.order_no}');" title="点击在地图上定位">
                                         <td><b style="color:${TRUCK_COLORS[o.truck_id] || '#333'};">${o.truck_name || '-'}</b></td>
                                         <td>${o.order_no || '-'}</td>
                                         <td>${siteTypeText}</td>
@@ -1535,33 +1944,8 @@
                 ` : '';
 
                 const unassignedDetailHtml = (report.unassigned_orders_detail || []).length ? `
-                    <div class="section-title" style="margin-top:20px;">未分配订单明细</div>
-                    <table class="table">
-                        <thead>
-                            <tr>
-                                <th>订单号</th>
-                                <th>提货地址</th>
-                                <th>送货地址</th>
-                                <th>重量(kg)</th>
-                                <th>体积(m³)</th>
-                                <th>时间窗</th>
-                                <th>未分配原因</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            ${(report.unassigned_orders_detail || []).map(o => `
-                                <tr>
-                                    <td>${o.order_no || '-'}</td>
-                                    <td>${o.pickup_location || '-'}</td>
-                                    <td>${o.delivery_location || '-'}</td>
-                                    <td>${o.weight || 0}</td>
-                                    <td>${o.volume || 0}</td>
-                                    <td>${o.pickup_window || '-'}</td>
-                                    <td class="warn-text">${o.reason || '-'}</td>
-                                </tr>
-                            `).join('')}
-                        </tbody>
-                    </table>
+                    <div class="section-title" style="margin-top:20px;">未分配订单明细（按原因分组）</div>
+                    ${renderUnassignedGrouped(report.unassigned_orders_detail || [])}
                 ` : '';
 
                 const totalOrders = report.total_orders || 0;
@@ -1640,6 +2024,7 @@
                                 const riskyCount = t.risky_count != null ? t.risky_count : 0;
                                 const riskyClass = riskyCount > 0 ? 'text-red' : '';
                                 const expanded = expandedTruckRisky[t.truck_id];
+                                const isHighlighted = highlightedTruckId === t.truck_id;
                                 const truckRiskyOrders = (report.risky_orders || []).filter(o => o.truck_id === t.truck_id);
                                 const riskyListHtml = truckRiskyOrders.length ? `
                                     <tr class="report-risky-row" style="display:${expanded ? 'table-row' : 'none'};">
@@ -1650,7 +2035,7 @@
                                                     const slack = o.slack_minutes != null ? o.slack_minutes : (o.slack != null ? o.slack : 0);
                                                     const isOverdue = slack < 0;
                                                     return `
-                                                        <div class="report-risky-item" style="padding:6px 8px;border-bottom:1px dashed #ffe0b2;font-size:11px;">
+                                                        <div class="report-risky-item" style="padding:6px 8px;border-bottom:1px dashed #ffe0b2;font-size:11px;cursor:pointer;" onclick="event.stopPropagation(); highlightRiskOrder('${o.order_no}');" title="点击在地图上定位">
                                                             <div style="display:flex;justify-content:space-between;align-items:center;">
                                                                 <span><b>${o.order_no}</b> · ${o.location || ''}</span>
                                                                 <span class="${isOverdue ? 'text-red' : 'text-orange'}" style="font-weight:600;">
@@ -1668,7 +2053,7 @@
                                     </tr>
                                 ` : '';
                                 return `
-                                <tr>
+                                <tr style="cursor:pointer;${isHighlighted ? 'background:#e8eaf6;' : ''}" onclick="highlightReportTruck(${t.truck_id});" title="点击在地图上查看路线">
                                     <td><b style="color:${TRUCK_COLORS[t.truck_id] || '#333'};">${t.locked ? '🔒 ' : ''}${t.truck_name}</b></td>
                                     <td>${t.plate_number}</td>
                                     <td>${t.orders_count}</td>

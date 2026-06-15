@@ -483,3 +483,113 @@ def get_route_waypoints(orders, depot_lat=31.2304, depot_lng=121.4737, timeline_
                       f'回到仓库: {ret_node.get("arrival_time", "--:--")}\n'
                       f'总计用时: ~{timeline_info.get("total_duration_hours", "--")} 小时'))
     return waypoints
+
+
+def calculate_progress(timeline_info, current_minutes=None):
+    """
+    根据当前时间计算车辆在途进度
+    返回: current_node_idx, current_node, next_node, progress_pct, delay_minutes, status
+    """
+    timeline = timeline_info.get('timeline', [])
+    if not timeline:
+        return {
+            'status': 'idle',
+            'current_node_idx': 0,
+            'current_node': None,
+            'next_node': None,
+            'progress_pct': 0,
+            'delay_minutes': 0,
+            'completed_stops': 0,
+            'total_stops': 0,
+        }
+
+    if current_minutes is None:
+        from datetime import datetime
+        now = datetime.now()
+        current_minutes = now.hour * 60 + now.minute
+
+    total_stops = len([n for n in timeline if n['type'] in ('pickup', 'delivery')])
+
+    if current_minutes < parse_time_to_minutes(timeline[0]['start_time']):
+        return {
+            'status': 'waiting',
+            'current_node_idx': 0,
+            'current_node': timeline[0],
+            'next_node': timeline[1] if len(timeline) > 1 else None,
+            'progress_pct': 0,
+            'delay_minutes': 0,
+            'completed_stops': 0,
+            'total_stops': total_stops,
+            'next_departure_min': parse_time_to_minutes(timeline[0]['start_time']),
+        }
+
+    if current_minutes >= parse_time_to_minutes(timeline[-1]['end_time']):
+        completed_stops = total_stops
+        return {
+            'status': 'finished',
+            'current_node_idx': len(timeline) - 1,
+            'current_node': timeline[-1],
+            'next_node': None,
+            'progress_pct': 100,
+            'delay_minutes': 0,
+            'completed_stops': completed_stops,
+            'total_stops': total_stops,
+        }
+
+    current_idx = 0
+    for i, node in enumerate(timeline):
+        node_start = parse_time_to_minutes(node['start_time'])
+        node_end = parse_time_to_minutes(node['end_time'])
+        if current_minutes < node_end:
+            current_idx = i
+            break
+    else:
+        current_idx = len(timeline) - 1
+
+    current_node = timeline[current_idx]
+    next_node = timeline[current_idx + 1] if current_idx + 1 < len(timeline) else None
+
+    node_start = parse_time_to_minutes(current_node['start_time'])
+    node_end = parse_time_to_minutes(current_node['end_time'])
+    node_duration = max(1, node_end - node_start)
+    node_progress = min(1, max(0, (current_minutes - node_start) / node_duration))
+
+    completed_stops = 0
+    for i in range(current_idx):
+        if timeline[i]['type'] in ('pickup', 'delivery'):
+            completed_stops += 1
+    if current_node['type'] in ('pickup', 'delivery') and node_progress >= 1:
+        completed_stops += 1
+
+    total_duration = parse_time_to_minutes(timeline[-1]['end_time']) - parse_time_to_minutes(timeline[0]['start_time'])
+    elapsed = current_minutes - parse_time_to_minutes(timeline[0]['start_time'])
+    overall_pct = round(min(100, max(0, elapsed / total_duration * 100)), 1) if total_duration > 0 else 0
+
+    delay_minutes = 0
+    if current_node['type'] == 'pickup' and current_node.get('slack_minutes') is not None:
+        slack = current_node['slack_minutes']
+        if slack < 0:
+            delay_minutes = abs(slack)
+
+    status = 'in_transit'
+    if current_node['type'] == 'pickup':
+        status = 'loading' if node_progress > 0.1 else 'in_transit'
+    elif current_node['type'] == 'delivery':
+        status = 'unloading' if node_progress > 0.1 else 'in_transit'
+    elif current_node['type'] == 'depot':
+        status = 'waiting'
+    elif current_node['type'] == 'depot_return':
+        status = 'returning'
+
+    return {
+        'status': status,
+        'current_node_idx': current_idx,
+        'current_node': current_node,
+        'next_node': next_node,
+        'progress_pct': overall_pct,
+        'delay_minutes': delay_minutes,
+        'completed_stops': completed_stops,
+        'total_stops': total_stops,
+        'current_time_min': current_minutes,
+        'node_progress_pct': round(node_progress * 100, 1),
+    }

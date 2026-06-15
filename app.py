@@ -10,7 +10,8 @@ from sqlalchemy.exc import IntegrityError
 from models import db, init_db, Truck, Order, Assignment
 from routing import (greedy_assign_orders, calculate_total_route_distance,
                      get_route_waypoints, nearest_neighbor_route,
-                     check_time_window_with_reason, build_route_timeline)
+                     check_time_window_with_reason, build_route_timeline,
+                     calculate_progress)
 
 app = Flask(__name__)
 app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///logistics.db'
@@ -91,6 +92,7 @@ def truck_to_dict(truck):
         'total_duration_hours': timeline_info.get('total_duration_hours', 0),
         'total_duration_minutes': timeline_info.get('total_duration_minutes', 0),
         'waypoints': waypoints,
+        'progress': calculate_progress(timeline_info),
         'orders': [order_to_dict(o) for o in orders],
     }
 
@@ -292,16 +294,24 @@ def run_assignment():
                 existing_assignments[truck.id] = fixed_on_truck
                 fixed_order_ids.update(o.id for o in fixed_on_truck)
 
+    locked_unassigned_orders = []
     for order in all_orders:
         if order.id not in fixed_order_ids:
             if order.assignment:
                 db.session.delete(order.assignment)
-            order.status = '未分配'
-            order.unassigned_reason = None
+            if order.locked and order.id in locked_order_ids:
+                order.status = '未分配'
+                if not order.unassigned_reason:
+                    order.unassigned_reason = '已锁定，暂不参与调度分配'
+                locked_unassigned_orders.append(order)
+            else:
+                order.status = '未分配'
+                order.unassigned_reason = None
 
     unassigned_orders = [o for o in all_orders
                          if o.id not in fixed_order_ids
-                         and o.id not in locked_order_ids]
+                         and o.id not in locked_order_ids
+                         and not o.locked]
 
     assignments, still_unassigned, unassigned_reasons = greedy_assign_orders(
         trucks, unassigned_orders,
@@ -341,16 +351,19 @@ def run_assignment():
             reason_text += '\n' + '; '.join(details)
         order.unassigned_reason = reason_text
 
+    all_unassigned = still_unassigned + locked_unassigned_orders
+    unassigned_ids = {o.id for o in all_unassigned}
     for order in all_orders:
-        if order.locked and order.id in locked_order_ids and not order.assignment:
+        if order.id in unassigned_ids:
             order.status = '未分配'
 
     db.session.commit()
 
     result = {
         'trucks': [truck_to_dict(t) for t in trucks],
-        'unassigned_orders': [order_to_dict(o) for o in still_unassigned],
-        'total_unassigned': len(still_unassigned),
+        'unassigned_orders': [order_to_dict(o) for o in all_unassigned],
+        'total_unassigned': len(all_unassigned),
+        'locked_unassigned_count': len(locked_unassigned_orders),
         'locked_trucks_count': len(locked_truck_ids),
         'locked_orders_count': len(locked_order_ids),
     }
@@ -366,6 +379,14 @@ def move_order(order_id):
     order = Order.query.get_or_404(order_id)
     old_assignment = order.assignment
 
+    if order.locked:
+        return jsonify({'error': f'订单 [{order.order_no}] 已锁定，无法移动或移除'}), 400
+
+    if old_assignment:
+        source_truck = Truck.query.get(old_assignment.truck_id)
+        if source_truck and source_truck.locked:
+            return jsonify({'error': f'原卡车 [{source_truck.name}] 已锁定，不能从中移出订单'}), 400
+
     if not target_truck_id:
         if old_assignment:
             db.session.delete(old_assignment)
@@ -380,6 +401,9 @@ def move_order(order_id):
     target_truck = Truck.query.get(target_truck_id)
     if not target_truck:
         return jsonify({'error': '卡车不存在'}), 404
+
+    if target_truck.locked:
+        return jsonify({'error': f'目标卡车 [{target_truck.name}] 已锁定，不能添加或调整订单'}), 400
 
     target_assignments = Assignment.query.filter_by(truck_id=target_truck_id).order_by(Assignment.sequence).all()
     target_orders = [a.order for a in target_assignments]
@@ -450,11 +474,19 @@ def move_order(order_id):
 @app.route('/api/reoptimize/<int:truck_id>', methods=['POST'])
 def reoptimize_truck(truck_id):
     truck = Truck.query.get_or_404(truck_id)
+    if truck.locked:
+        return jsonify({'error': f'卡车 [{truck.name}] 已锁定，不能优化路线'}), 400
+
     assignments = Assignment.query.filter_by(truck_id=truck_id).order_by(Assignment.sequence).all()
     orders = [a.order for a in assignments]
 
     if not orders:
         return jsonify(truck_to_dict(truck))
+
+    has_locked_orders = any(o.locked for o in orders)
+    if has_locked_orders:
+        locked_nos = [o.order_no for o in orders if o.locked]
+        return jsonify({'error': f'该路线包含锁定订单 [{", ".join(locked_nos)}]，不能整体优化顺序'}), 400
 
     optimized = nearest_neighbor_route(orders, DEPOT_LAT, DEPOT_LNG)
 
