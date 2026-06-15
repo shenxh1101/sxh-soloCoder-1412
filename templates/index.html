@@ -1,0 +1,830 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>物流运输调度系统</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; background: #f0f2f5; color: #333; }
+        
+        .header { background: linear-gradient(135deg, #1a237e 0%, #283593 100%); color: white; padding: 16px 32px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 8px rgba(0,0,0,0.15); }
+        .header h1 { font-size: 22px; font-weight: 600; }
+        .header .subtitle { font-size: 13px; opacity: 0.85; margin-top: 2px; }
+        
+        .main { display: flex; height: calc(100vh - 68px); }
+        
+        .sidebar { width: 440px; background: white; border-right: 1px solid #e0e0e0; display: flex; flex-direction: column; overflow: hidden; }
+        
+        .tabs { display: flex; border-bottom: 1px solid #e0e0e0; background: #fafafa; }
+        .tab { flex: 1; padding: 14px; text-align: center; cursor: pointer; font-size: 14px; font-weight: 500; color: #666; border-bottom: 3px solid transparent; transition: all 0.2s; }
+        .tab:hover { background: #f0f4ff; color: #283593; }
+        .tab.active { color: #283593; border-bottom-color: #283593; background: white; }
+        
+        .tab-content { flex: 1; overflow-y: auto; padding: 16px; }
+        .tab-pane { display: none; }
+        .tab-pane.active { display: block; }
+        
+        .section-title { font-size: 15px; font-weight: 600; margin-bottom: 12px; color: #1a237e; display: flex; align-items: center; gap: 8px; }
+        .section-title::before { content: ''; width: 4px; height: 16px; background: #283593; border-radius: 2px; }
+        
+        .btn-group { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+        .btn { padding: 8px 16px; border: none; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 500; transition: all 0.2s; display: inline-flex; align-items: center; gap: 6px; }
+        .btn-primary { background: #283593; color: white; }
+        .btn-primary:hover { background: #1a237e; transform: translateY(-1px); }
+        .btn-success { background: #2e7d32; color: white; }
+        .btn-success:hover { background: #1b5e20; }
+        .btn-warning { background: #f57c00; color: white; }
+        .btn-warning:hover { background: #e65100; }
+        .btn-danger { background: #c62828; color: white; }
+        .btn-danger:hover { background: #b71c1c; }
+        .btn-secondary { background: #e0e0e0; color: #333; }
+        .btn-secondary:hover { background: #bdbdbd; }
+        .btn-sm { padding: 4px 10px; font-size: 12px; }
+        
+        .truck-card { background: linear-gradient(135deg, #fff 0%, #f5f7ff 100%); border: 1px solid #d1d9ff; border-radius: 10px; padding: 14px; margin-bottom: 14px; transition: all 0.2s; cursor: pointer; }
+        .truck-card:hover { box-shadow: 0 4px 12px rgba(40,53,147,0.15); transform: translateY(-2px); }
+        .truck-card.active { border-color: #283593; border-width: 2px; box-shadow: 0 4px 12px rgba(40,53,147,0.25); }
+        .truck-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+        .truck-name { font-size: 15px; font-weight: 600; color: #1a237e; }
+        .truck-plate { font-size: 12px; color: #888; background: #f0f0f0; padding: 2px 8px; border-radius: 4px; }
+        .truck-badge { padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; }
+        
+        .progress-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+        .progress-item { }
+        .progress-label { font-size: 11px; color: #666; margin-bottom: 4px; display: flex; justify-content: space-between; }
+        .progress-bar { height: 8px; background: #e0e0e0; border-radius: 4px; overflow: hidden; }
+        .progress-fill { height: 100%; border-radius: 4px; transition: width 0.3s; }
+        .fill-green { background: linear-gradient(90deg, #4caf50, #2e7d32); }
+        .fill-yellow { background: linear-gradient(90deg, #ffc107, #ff8f00); }
+        .fill-red { background: linear-gradient(90deg, #ef5350, #c62828); }
+        .fill-blue { background: linear-gradient(90deg, #42a5f5, #1565c0); }
+        
+        .truck-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed #e0e0e0; }
+        .stat { text-align: center; }
+        .stat-value { font-size: 14px; font-weight: 700; color: #1a237e; }
+        .stat-label { font-size: 10px; color: #888; margin-top: 2px; }
+        
+        .order-list { margin-top: 10px; }
+        .order-item { background: white; border: 1px solid #e0e0e0; border-radius: 6px; padding: 10px; margin-bottom: 8px; font-size: 12px; transition: all 0.2s; position: relative; }
+        .order-item:hover { border-color: #283593; box-shadow: 0 2px 8px rgba(40,53,147,0.1); }
+        .order-item.dragging { opacity: 0.5; transform: scale(0.98); }
+        .order-item.drag-over { border-color: #283593; border-width: 2px; background: #f5f7ff; }
+        .order-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+        .order-no { font-weight: 600; color: #1a237e; }
+        .order-status { padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: 600; }
+        .status-未分配 { background: #ffebee; color: #c62828; }
+        .status-已分配 { background: #e3f2fd; color: #1565c0; }
+        .status-已完成 { background: #e8f5e9; color: #2e7d32; }
+        .order-info { color: #555; line-height: 1.6; }
+        .order-info span { color: #888; }
+        .order-actions { display: flex; gap: 4px; margin-top: 8px; padding-top: 8px; border-top: 1px solid #f0f0f0; }
+        
+        .form-group { margin-bottom: 12px; }
+        .form-label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px; color: #555; }
+        .form-input { width: 100%; padding: 8px 10px; border: 1px solid #ddd; border-radius: 6px; font-size: 13px; transition: border 0.2s; }
+        .form-input:focus { outline: none; border-color: #283593; box-shadow: 0 0 0 3px rgba(40,53,147,0.1); }
+        .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        
+        .modal-overlay { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); z-index: 1000; align-items: center; justify-content: center; }
+        .modal-overlay.active { display: flex; }
+        .modal { background: white; border-radius: 12px; padding: 24px; max-width: 500px; width: 90%; max-height: 85vh; overflow-y: auto; }
+        .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid #eee; }
+        .modal-title { font-size: 17px; font-weight: 600; color: #1a237e; }
+        .modal-close { background: none; border: none; font-size: 24px; cursor: pointer; color: #999; }
+        .modal-close:hover { color: #333; }
+        .modal-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; padding-top: 12px; border-top: 1px solid #eee; }
+        
+        .map-container { flex: 1; position: relative; }
+        #map { width: 100%; height: 100%; }
+        
+        .map-legend { position: absolute; bottom: 20px; right: 20px; background: white; padding: 12px 16px; border-radius: 8px; box-shadow: 0 2px 12px rgba(0,0,0,0.15); z-index: 500; font-size: 12px; }
+        .legend-item { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+        .legend-color { width: 18px; height: 4px; border-radius: 2px; }
+        
+        .report-summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 20px; }
+        .report-card { background: linear-gradient(135deg, #fff 0%, #f5f7ff 100%); border: 1px solid #d1d9ff; border-radius: 10px; padding: 16px; text-align: center; }
+        .report-value { font-size: 24px; font-weight: 700; color: #1a237e; }
+        .report-label { font-size: 12px; color: #666; margin-top: 4px; }
+        
+        .table { width: 100%; border-collapse: collapse; font-size: 12px; }
+        .table th { background: #f5f7ff; padding: 10px; text-align: left; font-weight: 600; color: #1a237e; border-bottom: 2px solid #d1d9ff; }
+        .table td { padding: 10px; border-bottom: 1px solid #eee; }
+        .table tr:hover td { background: #fafbff; }
+        
+        .toast { position: fixed; top: 20px; right: 20px; padding: 12px 20px; border-radius: 8px; color: white; font-size: 13px; font-weight: 500; z-index: 2000; transform: translateX(400px); transition: transform 0.3s; box-shadow: 0 4px 12px rgba(0,0,0,0.15); }
+        .toast.show { transform: translateX(0); }
+        .toast-success { background: #2e7d32; }
+        .toast-error { background: #c62828; }
+        .toast-info { background: #1565c0; }
+        
+        .empty-state { text-align: center; padding: 40px 20px; color: #999; }
+        .empty-state-icon { font-size: 48px; margin-bottom: 12px; opacity: 0.5; }
+        .empty-state-text { font-size: 13px; }
+        
+        .file-input { display: none; }
+        .file-label { display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; background: #e0e0e0; color: #333; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 500; }
+        .file-label:hover { background: #bdbdbd; }
+        
+        .selected-truck-info { background: #e8eaf6; border-left: 4px solid #283593; padding: 10px 12px; border-radius: 4px; margin-bottom: 14px; font-size: 13px; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div>
+            <h1>🚚 物流运输调度系统</h1>
+            <div class="subtitle">Logistics Transportation Dispatch System</div>
+        </div>
+        <div class="btn-group" style="margin: 0;">
+            <button class="btn btn-success" onclick="createSampleOrders()">📋 生成示例订单</button>
+            <button class="btn btn-primary" onclick="runAssignment()">🔄 智能调度</button>
+            <button class="btn btn-warning" onclick="exportSchedule()">📤 导出方案</button>
+        </div>
+    </div>
+
+    <div class="main">
+        <div class="sidebar">
+            <div class="tabs">
+                <div class="tab active" data-tab="dispatch">🚛 调度概览</div>
+                <div class="tab" data-tab="orders">📦 订单管理</div>
+                <div class="tab" data-tab="report">📊 运输日报</div>
+            </div>
+
+            <div class="tab-content">
+                <div class="tab-pane active" id="tab-dispatch">
+                    <div class="section-title">车队状态</div>
+                    <div id="trucks-container"></div>
+
+                    <div class="section-title" style="margin-top: 24px;">未分配订单</div>
+                    <div id="unassigned-orders"></div>
+                </div>
+
+                <div class="tab-pane" id="tab-orders">
+                    <div class="section-title">订单操作</div>
+                    <div class="btn-group">
+                        <button class="btn btn-primary btn-sm" onclick="openOrderModal()">➕ 新建订单</button>
+                        <label class="file-label">
+                            📥 导入Excel
+                            <input type="file" class="file-input" id="importFile" accept=".xlsx,.xls" onchange="importOrders(this)">
+                        </label>
+                        <button class="btn btn-danger btn-sm" onclick="clearOrders()">🗑️ 清空全部</button>
+                    </div>
+                    <div class="section-title">所有订单</div>
+                    <div id="all-orders"></div>
+                </div>
+
+                <div class="tab-pane" id="tab-report">
+                    <div class="section-title">日报查询</div>
+                    <div class="form-group">
+                        <label class="form-label">选择日期</label>
+                        <input type="date" id="reportDate" class="form-input">
+                    </div>
+                    <div class="btn-group">
+                        <button class="btn btn-primary" onclick="loadReport()">🔍 查询</button>
+                    </div>
+                    <div id="report-container"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="map-container">
+            <div id="map"></div>
+            <div class="map-legend" id="map-legend">
+                <div style="font-weight: 600; margin-bottom: 8px; color: #1a237e;">路线图例</div>
+                <div id="legend-items"></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal-overlay" id="orderModal">
+        <div class="modal">
+            <div class="modal-header">
+                <div class="modal-title" id="modalTitle">新建订单</div>
+                <button class="modal-close" onclick="closeOrderModal()">×</button>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label class="form-label">订单号</label>
+                    <input type="text" class="form-input" id="orderNo" placeholder="自动生成">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">订单日期</label>
+                    <input type="date" class="form-input" id="orderDate">
+                </div>
+            </div>
+            <div class="form-group">
+                <label class="form-label">提货地址</label>
+                <input type="text" class="form-input" id="pickupLocation">
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label class="form-label">提货纬度</label>
+                    <input type="number" step="any" class="form-input" id="pickupLat">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">提货经度</label>
+                    <input type="number" step="any" class="form-input" id="pickupLng">
+                </div>
+            </div>
+            <div class="form-group">
+                <label class="form-label">送货地址</label>
+                <input type="text" class="form-input" id="deliveryLocation">
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label class="form-label">送货纬度</label>
+                    <input type="number" step="any" class="form-input" id="deliveryLat">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">送货经度</label>
+                    <input type="number" step="any" class="form-input" id="deliveryLng">
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label class="form-label">重量 (kg)</label>
+                    <input type="number" class="form-input" id="weight">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">体积 (m³)</label>
+                    <input type="number" step="any" class="form-input" id="volume">
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label class="form-label">提货开始</label>
+                    <input type="time" class="form-input" id="pickupStart" value="08:00">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">提货结束</label>
+                    <input type="time" class="form-input" id="pickupEnd" value="10:00">
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" onclick="closeOrderModal()">取消</button>
+                <button class="btn btn-primary" onclick="submitOrder()">保存</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <script>
+        const TRUCK_COLORS = { 1: '#e53935', 2: '#1e88e5', 3: '#43a047' };
+        const DEPOT_LAT = 31.2304;
+        const DEPOT_LNG = 121.4737;
+
+        let trucks = [];
+        let allOrders = [];
+        let selectedTruckId = null;
+        let map;
+        let currentRoutes = {};
+        let editingOrderId = null;
+
+        function init() {
+            map = L.map('map').setView([DEPOT_LAT, DEPOT_LNG], 8);
+            L.tileLayer('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', {
+                subdomains: ['1', '2', '3', '4'],
+                attribution: '© 高德地图',
+                maxZoom: 19
+            }).addTo(map);
+
+            const depotIcon = L.divIcon({
+                className: 'depot-marker',
+                html: '<div style="background:#283593;color:white;padding:4px 8px;border-radius:50%;font-size:14px;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.3);transform:translate(-50%,-50%);">🏭 仓库</div>',
+                iconSize: [60, 30],
+                iconAnchor: [30, 15]
+            });
+            L.marker([DEPOT_LAT, DEPOT_LNG], { icon: depotIcon }).addTo(map);
+
+            document.getElementById('orderDate').value = new Date().toISOString().split('T')[0];
+            document.getElementById('reportDate').value = new Date().toISOString().split('T')[0];
+
+            document.querySelectorAll('.tab').forEach(tab => {
+                tab.addEventListener('click', () => {
+                    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+                    document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+                    tab.classList.add('active');
+                    document.getElementById('tab-' + tab.dataset.tab).classList.add('active');
+                    if (tab.dataset.tab === 'report') loadReport();
+                    if (tab.dataset.tab === 'orders') loadAllOrders();
+                });
+            });
+
+            loadData();
+        }
+
+        async function loadData() {
+            try {
+                const [trucksRes, ordersRes] = await Promise.all([
+                    fetch('/api/trucks').then(r => r.json()),
+                    fetch('/api/orders').then(r => r.json())
+                ]);
+                trucks = trucksRes;
+                allOrders = ordersRes;
+                renderTrucks();
+                renderUnassigned();
+                renderMapRoutes();
+            } catch (e) {
+                showToast('加载数据失败', 'error');
+            }
+        }
+
+        function getProgressColor(pct) {
+            if (pct < 60) return 'fill-green';
+            if (pct < 85) return 'fill-yellow';
+            return 'fill-red';
+        }
+
+        function renderTrucks() {
+            const container = document.getElementById('trucks-container');
+            container.innerHTML = trucks.map(t => `
+                <div class="truck-card ${selectedTruckId === t.id ? 'active' : ''}" 
+                     onclick="selectTruck(${t.id})" 
+                     ondragover="handleDragOver(event, ${t.id})" 
+                     ondragleave="handleDragLeave(event, ${t.id})" 
+                     ondrop="handleDrop(event, ${t.id})">
+                    <div class="truck-header">
+                        <div>
+                            <span class="truck-name">${t.name}</span>
+                            <span class="truck-plate">${t.plate_number}</span>
+                        </div>
+                        <span class="truck-badge" style="background: ${TRUCK_COLORS[t.id]}22; color: ${TRUCK_COLORS[t.id]};">
+                            ${t.orders_count} 单
+                        </span>
+                    </div>
+                    <div class="progress-grid">
+                        <div class="progress-item">
+                            <div class="progress-label">
+                                <span>载重</span>
+                                <span>${(t.current_weight/1000).toFixed(1)}t / ${(t.max_weight/1000).toFixed(1)}t</span>
+                            </div>
+                            <div class="progress-bar">
+                                <div class="progress-fill ${getProgressColor(t.weight_utilization)}" style="width:${Math.min(t.weight_utilization,100)}%"></div>
+                            </div>
+                        </div>
+                        <div class="progress-item">
+                            <div class="progress-label">
+                                <span>容积</span>
+                                <span>${t.current_volume.toFixed(1)} / ${t.max_volume} m³</span>
+                            </div>
+                            <div class="progress-bar">
+                                <div class="progress-fill fill-blue" style="width:${Math.min(t.volume_utilization,100)}%"></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="truck-stats">
+                        <div class="stat">
+                            <div class="stat-value">${t.total_distance}</div>
+                            <div class="stat-label">里程 km</div>
+                        </div>
+                        <div class="stat">
+                            <div class="stat-value">${t.fuel_estimated}</div>
+                            <div class="stat-label">油耗 L</div>
+                        </div>
+                        <div class="stat">
+                            <div class="stat-value">${t.weight_utilization}%</div>
+                            <div class="stat-label">装载率</div>
+                        </div>
+                    </div>
+                    <div class="order-list">
+                        ${t.orders.length ? t.orders.map((o, i) => `
+                            <div class="order-item" draggable="true" 
+                                 ondragstart="handleDragStart(event, ${o.id})" 
+                                 ondragend="handleDragEnd(event)">
+                                <div class="order-header">
+                                    <span class="order-no">#${i+1} ${o.order_no}</span>
+                                    <span class="order-status status-${o.status}">${o.status}</span>
+                                </div>
+                                <div class="order-info">
+                                    <div>📤 <span>提:</span> ${o.pickup_location}</div>
+                                    <div>📥 <span>送:</span> ${o.delivery_location}</div>
+                                    <div>⚖️ ${o.weight}kg · 📦 ${o.volume}m³ · ⏰ ${o.pickup_window_start}-${o.pickup_window_end}</div>
+                                </div>
+                                <div class="order-actions">
+                                    <button class="btn btn-sm btn-success" onclick="markComplete(${o.id}, event)">完成</button>
+                                    <button class="btn btn-sm btn-danger" onclick="removeFromTruck(${o.id}, event)">移除</button>
+                                    <button class="btn btn-sm btn-secondary" onclick="deleteOrder(${o.id}, event)">删除</button>
+                                </div>
+                            </div>
+                        `).join('') : '<div class="empty-state-text" style="text-align:center;padding:10px;color:#999;font-size:11px;">暂无订单分配</div>'}
+                    </div>
+                    ${t.orders.length ? `<div class="order-actions" style="margin-top:8px;">
+                        <button class="btn btn-sm btn-warning" style="width:100%;" onclick="reoptimizeTruck(${t.id})">🔧 优化路线</button>
+                    </div>` : ''}
+                </div>
+            `).join('');
+
+            const legend = document.getElementById('legend-items');
+            legend.innerHTML = trucks.map(t => `
+                <div class="legend-item">
+                    <div class="legend-color" style="background:${TRUCK_COLORS[t.id]};"></div>
+                    <span>${t.name} (${t.orders_count}单)</span>
+                </div>
+            `).join('');
+        }
+
+        function renderUnassigned() {
+            const container = document.getElementById('unassigned-orders');
+            const unassigned = allOrders.filter(o => o.status === '未分配');
+            if (!unassigned.length) {
+                container.innerHTML = '<div class="empty-state"><div class="empty-state-icon">📦</div><div class="empty-state-text">暂无未分配订单</div></div>';
+                return;
+            }
+            container.innerHTML = unassigned.map(o => `
+                <div class="order-item" draggable="true" 
+                     ondragstart="handleDragStart(event, ${o.id})" 
+                     ondragend="handleDragEnd(event)">
+                    <div class="order-header">
+                        <span class="order-no">${o.order_no}</span>
+                        <span class="order-status status-未分配">未分配</span>
+                    </div>
+                    <div class="order-info">
+                        <div>📤 <span>提:</span> ${o.pickup_location}</div>
+                        <div>📥 <span>送:</span> ${o.delivery_location}</div>
+                        <div>⚖️ ${o.weight}kg · 📦 ${o.volume}m³ · ⏰ ${o.pickup_window_start}-${o.pickup_window_end}</div>
+                    </div>
+                    <div class="order-actions">
+                        <button class="btn btn-sm btn-secondary" onclick="editOrder(${o.id}, event)">编辑</button>
+                        <button class="btn btn-sm btn-danger" onclick="deleteOrder(${o.id}, event)">删除</button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function renderMapRoutes() {
+            Object.values(currentRoutes).forEach(group => {
+                group.line && map.removeLayer(group.line);
+                group.markers.forEach(m => map.removeLayer(m));
+            });
+            currentRoutes = {};
+
+            const bounds = L.latLngBounds([[DEPOT_LAT, DEPOT_LNG]]);
+
+            trucks.forEach(t => {
+                const color = TRUCK_COLORS[t.id] || '#666';
+                if (!t.waypoints.length) return;
+
+                const coords = t.waypoints.map(w => [w[0], w[1]]);
+                coords.forEach(c => bounds.extend(c));
+
+                const line = L.polyline(coords, {
+                    color: color,
+                    weight: 4,
+                    opacity: 0.75,
+                    dashArray: '10, 8'
+                }).addTo(map);
+
+                const markers = [];
+                t.waypoints.forEach((wp, idx) => {
+                    const isDepot = idx === 0 || idx === t.waypoints.length - 1;
+                    if (isDepot && idx !== 0) return;
+
+                    let iconHtml;
+                    if (isDepot) {
+                        iconHtml = `<div style="background:#283593;color:white;padding:4px 10px;border-radius:50%;font-size:13px;font-weight:600;box-shadow:0 2px 6px rgba(0,0,0,0.3);transform:translate(-50%,-50%);">🏭</div>`;
+                    } else {
+                        const isPickup = idx % 2 === 1;
+                        iconHtml = `<div style="background:${color};color:white;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:600;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.3);transform:translate(-50%,-50%);border:2px solid white;">
+                            ${isPickup ? '📤' : '📥'} ${Math.floor(idx/2) + 1}
+                        </div>`;
+                    }
+
+                    const icon = L.divIcon({
+                        className: 'route-marker',
+                        html: iconHtml,
+                        iconSize: isDepot ? [40, 30] : [60, 28],
+                        iconAnchor: isDepot ? [20, 15] : [30, 14]
+                    });
+
+                    const m = L.marker([wp[0], wp[1]], { icon })
+                        .addTo(map)
+                        .bindPopup(`<div style="font-size:12px;"><b>${wp[2]}</b></div>`);
+                    markers.push(m);
+                });
+
+                currentRoutes[t.id] = { line, markers };
+            });
+
+            if (bounds.isValid() && trucks.some(t => t.waypoints.length > 1)) {
+                map.fitBounds(bounds, { padding: [60, 60] });
+            }
+        }
+
+        function selectTruck(id) {
+            selectedTruckId = selectedTruckId === id ? null : id;
+            renderTrucks();
+        }
+
+        let draggedOrderId = null;
+        function handleDragStart(e, orderId) {
+            draggedOrderId = orderId;
+            e.target.classList.add('dragging');
+            e.dataTransfer.effectAllowed = 'move';
+        }
+        function handleDragEnd(e) {
+            e.target.classList.remove('dragging');
+            document.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+            draggedOrderId = null;
+        }
+        function handleDragOver(e, truckId) {
+            e.preventDefault();
+            e.currentTarget.classList.add('drag-over');
+        }
+        function handleDragLeave(e, truckId) {
+            e.currentTarget.classList.remove('drag-over');
+        }
+        async function handleDrop(e, truckId) {
+            e.preventDefault();
+            e.currentTarget.classList.remove('drag-over');
+            if (!draggedOrderId) return;
+            try {
+                const res = await fetch(`/api/assignments/${draggedOrderId}/move`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ target_truck_id: truckId })
+                });
+                if (!res.ok) {
+                    const err = await res.json();
+                    showToast(err.error || '转移失败', 'error');
+                    return;
+                }
+                showToast('订单转移成功', 'success');
+                await loadData();
+            } catch (e) {
+                showToast('转移失败', 'error');
+            }
+        }
+
+        async function markComplete(orderId, e) {
+            e.stopPropagation();
+            if (!confirm('确认标记该订单为已完成？')) return;
+            try {
+                await fetch(`/api/orders/${orderId}/status`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ status: '已完成' })
+                });
+                showToast('已标记完成', 'success');
+                await loadData();
+            } catch (e) { showToast('操作失败', 'error'); }
+        }
+
+        async function removeFromTruck(orderId, e) {
+            e.stopPropagation();
+            if (!confirm('从卡车移除该订单？')) return;
+            try {
+                await fetch(`/api/assignments/${orderId}/move`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ target_truck_id: null })
+                });
+                showToast('已移除', 'success');
+                await loadData();
+            } catch (e) { showToast('操作失败', 'error'); }
+        }
+
+        async function reoptimizeTruck(truckId) {
+            try {
+                const res = await fetch(`/api/reoptimize/${truckId}`, { method: 'POST' });
+                await res.json();
+                showToast('路线已优化', 'success');
+                await loadData();
+            } catch (e) { showToast('优化失败', 'error'); }
+        }
+
+        async function runAssignment() {
+            if (!confirm('确认运行智能调度？将重置当前所有分配。')) return;
+            try {
+                const res = await fetch('/api/assign', { method: 'POST' });
+                const data = await res.json();
+                showToast(`调度完成：${data.trucks.reduce((s,t) => s + t.orders_count, 0)} 单已分配` + 
+                    (data.total_unassigned ? `，${data.total_unassigned} 单无法分配` : ''), 'success');
+                await loadData();
+            } catch (e) { showToast('调度失败', 'error'); }
+        }
+
+        async function createSampleOrders() {
+            try {
+                const res = await fetch('/api/sample-orders', { method: 'POST' });
+                const data = await res.json();
+                showToast(data.message, 'success');
+                await loadData();
+            } catch (e) { showToast('生成失败', 'error'); }
+        }
+
+        async function clearOrders() {
+            if (!confirm('确认清空所有订单和分配？此操作不可撤销！')) return;
+            try {
+                await fetch('/api/clear-orders', { method: 'POST' });
+                showToast('已清空', 'success');
+                await loadData();
+            } catch (e) { showToast('清空失败', 'error'); }
+        }
+
+        function openOrderModal(order = null) {
+            editingOrderId = order ? order.id : null;
+            document.getElementById('modalTitle').textContent = order ? '编辑订单' : '新建订单';
+            document.getElementById('orderNo').value = order?.order_no || '';
+            document.getElementById('orderDate').value = order?.order_date || new Date().toISOString().split('T')[0];
+            document.getElementById('pickupLocation').value = order?.pickup_location || '';
+            document.getElementById('pickupLat').value = order?.pickup_lat || '';
+            document.getElementById('pickupLng').value = order?.pickup_lng || '';
+            document.getElementById('deliveryLocation').value = order?.delivery_location || '';
+            document.getElementById('deliveryLat').value = order?.delivery_lat || '';
+            document.getElementById('deliveryLng').value = order?.delivery_lng || '';
+            document.getElementById('weight').value = order?.weight || '';
+            document.getElementById('volume').value = order?.volume || '';
+            document.getElementById('pickupStart').value = order?.pickup_window_start || '08:00';
+            document.getElementById('pickupEnd').value = order?.pickup_window_end || '10:00';
+            document.getElementById('orderModal').classList.add('active');
+        }
+        function closeOrderModal() {
+            document.getElementById('orderModal').classList.remove('active');
+            editingOrderId = null;
+        }
+
+        async function submitOrder() {
+            const data = {
+                order_no: document.getElementById('orderNo').value || undefined,
+                order_date: document.getElementById('orderDate').value,
+                pickup_location: document.getElementById('pickupLocation').value,
+                pickup_lat: document.getElementById('pickupLat').value,
+                pickup_lng: document.getElementById('pickupLng').value,
+                delivery_location: document.getElementById('deliveryLocation').value,
+                delivery_lat: document.getElementById('deliveryLat').value,
+                delivery_lng: document.getElementById('deliveryLng').value,
+                weight: document.getElementById('weight').value,
+                volume: document.getElementById('volume').value,
+                pickup_window_start: document.getElementById('pickupStart').value,
+                pickup_window_end: document.getElementById('pickupEnd').value,
+            };
+
+            const required = ['pickup_location', 'pickup_lat', 'pickup_lng', 'delivery_location', 'delivery_lat', 'delivery_lng', 'weight', 'volume'];
+            for (const f of required) if (!data[f]) { showToast('请填写所有必填项', 'error'); return; }
+
+            try {
+                const url = editingOrderId ? `/api/orders/${editingOrderId}` : '/api/orders';
+                const method = editingOrderId ? 'PUT' : 'POST';
+                await fetch(url, {
+                    method,
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(data)
+                });
+                showToast(editingOrderId ? '已更新' : '已创建', 'success');
+                closeOrderModal();
+                await loadData();
+            } catch (e) { showToast('保存失败', 'error'); }
+        }
+
+        async function loadAllOrders() {
+            try {
+                const orders = await fetch('/api/orders').then(r => r.json());
+                allOrders = orders;
+                const container = document.getElementById('all-orders');
+                if (!orders.length) {
+                    container.innerHTML = '<div class="empty-state"><div class="empty-state-icon">📦</div><div class="empty-state-text">暂无订单</div></div>';
+                    return;
+                }
+                container.innerHTML = orders.map(o => `
+                    <div class="order-item">
+                        <div class="order-header">
+                            <span class="order-no">${o.order_no}</span>
+                            <span class="order-status status-${o.status}">${o.status}</span>
+                        </div>
+                        <div class="order-info">
+                            <div>📤 <span>提:</span> ${o.pickup_location}</div>
+                            <div>📥 <span>送:</span> ${o.delivery_location}</div>
+                            <div>⚖️ ${o.weight}kg · 📦 ${o.volume}m³ · ⏰ ${o.pickup_window_start}-${o.pickup_window_end}</div>
+                            ${o.truck_name ? `<div style="color:#1a237e;">🚚 分配给: ${o.truck_name} (顺序 #${o.sequence})</div>` : ''}
+                        </div>
+                        <div class="order-actions">
+                            <button class="btn btn-sm btn-secondary" onclick="editOrder(${o.id}, event)">编辑</button>
+                            ${o.status !== '已完成' ? `<button class="btn btn-sm btn-success" onclick="markComplete(${o.id}, event)">完成</button>` : ''}
+                            <button class="btn btn-sm btn-danger" onclick="deleteOrder(${o.id}, event)">删除</button>
+                        </div>
+                    </div>
+                `).join('');
+            } catch (e) { showToast('加载失败', 'error'); }
+        }
+
+        function editOrder(orderId, e) {
+            if (e) e.stopPropagation();
+            const order = allOrders.find(o => o.id === orderId);
+            if (order) openOrderModal(order);
+        }
+
+        async function deleteOrder(orderId, e) {
+            if (e) e.stopPropagation();
+            if (!confirm('确认删除该订单？')) return;
+            try {
+                await fetch(`/api/orders/${orderId}`, { method: 'DELETE' });
+                showToast('已删除', 'success');
+                await loadData();
+                if (document.getElementById('tab-orders').classList.contains('active')) await loadAllOrders();
+            } catch (e) { showToast('删除失败', 'error'); }
+        }
+
+        async function importOrders(input) {
+            const file = input.files[0];
+            if (!file) return;
+            const form = new FormData();
+            form.append('file', file);
+            try {
+                const res = await fetch('/api/orders/import', { method: 'POST', body: form });
+                const data = await res.json();
+                showToast(data.message, res.ok ? 'success' : 'error');
+                if (data.errors?.length) alert('导入错误详情:\n' + data.errors.join('\n'));
+                input.value = '';
+                await loadData();
+            } catch (e) { showToast('导入失败', 'error'); input.value = ''; }
+        }
+
+        function exportSchedule() {
+            window.location.href = '/api/schedule/export';
+        }
+
+        async function loadReport() {
+            const date = document.getElementById('reportDate').value;
+            try {
+                const report = await fetch(`/api/daily-report?date=${date}`).then(r => r.json());
+                const container = document.getElementById('report-container');
+                container.innerHTML = `
+                    <div class="report-summary">
+                        <div class="report-card">
+                            <div class="report-value">${report.total_orders}</div>
+                            <div class="report-label">总订单数</div>
+                        </div>
+                        <div class="report-card">
+                            <div class="report-value">${report.total_weight_tonnes}<span style="font-size:14px;">t</span></div>
+                            <div class="report-label">运输吨位</div>
+                        </div>
+                        <div class="report-card">
+                            <div class="report-value">${report.total_distance_km}<span style="font-size:14px;">km</span></div>
+                            <div class="report-label">总行驶里程</div>
+                        </div>
+                        <div class="report-card">
+                            <div class="report-value">${report.total_fuel_liters}<span style="font-size:14px;">L</span></div>
+                            <div class="report-label">燃油消耗 (￥${report.fuel_cost_estimated})</div>
+                        </div>
+                    </div>
+
+                    <div class="section-title">订单完成情况</div>
+                    <div style="margin-bottom:16px;padding:12px;background:#f5f7ff;border-radius:8px;font-size:13px;">
+                        ✅ 已完成: <b>${report.total_orders_completed}</b> 单 &nbsp;&nbsp;|&nbsp;&nbsp;
+                        🔄 已分配: <b>${report.total_orders_assigned}</b> 单 &nbsp;&nbsp;|&nbsp;&nbsp;
+                        📋 总计: <b>${report.total_orders}</b> 单
+                    </div>
+
+                    <div class="section-title">车辆明细</div>
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th>卡车</th>
+                                <th>车牌号</th>
+                                <th>订单数</th>
+                                <th>装载重量</th>
+                                <th>载重利用率</th>
+                                <th>行驶里程</th>
+                                <th>预估油耗</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${report.trucks.map(t => `
+                                <tr>
+                                    <td><b style="color:${TRUCK_COLORS[t.truck_id] || '#333'};">${t.truck_name}</b></td>
+                                    <td>${t.plate_number}</td>
+                                    <td>${t.orders_count}</td>
+                                    <td>${(t.total_weight/1000).toFixed(2)}t</td>
+                                    <td>
+                                        <div style="display:flex;align-items:center;gap:6px;">
+                                            <div style="width:60px;height:8px;background:#eee;border-radius:4px;">
+                                                <div style="width:${Math.min(t.weight_utilization,100)}%;height:100%;background:${t.weight_utilization>=85?'#c62828':t.weight_utilization>=60?'#f57c00':'#2e7d32'};border-radius:4px;"></div>
+                                            </div>
+                                            <span>${t.weight_utilization}%</span>
+                                        </div>
+                                    </td>
+                                    <td>${t.total_distance} km</td>
+                                    <td>${t.fuel_estimated} L</td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                `;
+            } catch (e) { showToast('加载报表失败', 'error'); }
+        }
+
+        function showToast(message, type = 'info') {
+            const t = document.getElementById('toast');
+            t.className = 'toast toast-' + type;
+            t.textContent = message;
+            t.classList.add('show');
+            setTimeout(() => t.classList.remove('show'), 3000);
+        }
+
+        init();
+    </script>
+</body>
+</html>
